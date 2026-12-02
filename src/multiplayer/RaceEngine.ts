@@ -1,5 +1,5 @@
 import type { RenderSnapshot } from '../rendering';
-import { CompilerClient, SandboxClient } from '../sandbox';
+import { CompilerClient, SandboxClient, SandboxMisbehaviorError } from '../sandbox';
 import { DRIVER_LATENCY_STEPS, FIXED_TIMESTEP, Simulation, interpolateVehicleFrames, type PlayerRaceState, type VehicleFrame } from '../simulation';
 import { SeededRandom } from '../simulation/random';
 import type { PlaygroundSettings } from '../types';
@@ -433,16 +433,16 @@ export class RaceEngine {
   }
 
   private handleRunError(racer: Racer, error: unknown): void {
+    if (error instanceof SandboxMisbehaviorError) {
+      this.bench(racer, `Your driver sent messages it was not asked for, so it was pulled off the road for the rest of round ${this.round}.`);
+      return;
+    }
     const message = formatError(error);
     if (/timed out|frame budget/i.test(message)) {
       racer.timeouts += 1;
-      if (racer.timeouts >= MAX_CONSECUTIVE_TIMEOUTS && !racer.benched) {
-        racer.benched = true;
-        this.simulation?.retirePlayer(racer.driver.playerId);
-        this.setStatus(
-          racer.driver,
-          racer.version,
-          'error',
+      if (racer.timeouts >= MAX_CONSECUTIVE_TIMEOUTS) {
+        this.bench(
+          racer,
           `Your driver kept exceeding its ${DRIVER_TIMEOUT_MS} ms time budget, so it was pulled off the road for the rest of round ${this.round}.`,
         );
       }
@@ -451,6 +451,13 @@ export class RaceEngine {
     if (racer.errorReported) return;
     racer.errorReported = true;
     this.setStatus(racer.driver, racer.version, 'error', `Runtime error in round ${this.round} (car coasts while it throws):\n${message}`);
+  }
+
+  private bench(racer: Racer, message: string): void {
+    if (racer.benched) return;
+    racer.benched = true;
+    this.simulation?.retirePlayer(racer.driver.playerId);
+    this.setStatus(racer.driver, racer.version, 'error', message);
   }
 
   private async prepareSandbox(driver: Driver): Promise<boolean> {

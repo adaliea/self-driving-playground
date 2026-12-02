@@ -1,6 +1,6 @@
 export { CompilerClient, describeCompilerStatus } from './CompilerClient';
 export type { CompilerStatus } from './CompilerClient';
-export { SandboxClient } from './SandboxClient';
+export { SandboxClient, SandboxMisbehaviorError } from './SandboxClient';
 export type { SandboxRunResult } from './SandboxClient';
 export { RuntimeInspectionStore } from './RuntimeInspectionStore';
 export type { CompileResult, CompileWarning } from './compiler';

@@ -69,7 +69,7 @@ Inside a room, players start from the talk starter (bang-bang motor control with
 - Every submission is test-driven on the server before it reaches the presenter (see **Submission validation** below). The button shows **Validating…** meanwhile; hover it for the result.
 - Rounds restart automatically (default 90 s race, 12 s break, adjustable under **Host controls**). Each round uses a new seed and a shuffled starting grid. A player's latest successfully compiled version races until they submit another. New versions take over at the next round, and a version that fails to compile leaves the previous one racing.
 - Score per round = meters driven − 150 per collision the player caused − 25 per collision they were involved in. Causing a collision also cuts throttle for 1.5 s. Fault goes to the follower in a rear-end, to a car that cuts in sharply, and in side contacts to the car moving sideways (or drifted farther from its lane). The leaderboard ranks total points across rounds and also shows each player's best round.
-- A driver that exceeds its 28 ms budget for 30 consecutive steps coasts for the rest of the round. Runtime errors are reported back to that player.
+- A driver that exceeds its 28 ms budget for 30 consecutive steps, or sends its runner messages it wasn't asked for, is pulled off the road for the rest of the round. Runtime errors are reported back to that player.
 - Race settings: noisy lanes and vehicles, actuator variation, no assists. Players can load the same settings locally with **Practice with race settings**.
 
 ### Submission validation
@@ -123,9 +123,12 @@ The editor exposes documented public types for `AutopilotInput`, `AutopilotOutpu
 
 ## Sandbox Model
 
-The main React app does not execute user code directly. It transpiles TypeScript to CommonJS JavaScript, then sends it by `postMessage` to `public/sandbox.html`, which is mounted as a hidden iframe with restrictive sandbox attributes. The iframe creates a Blob Web Worker for user code and communicates only through validated structured messages.
+The main React app does not execute user code directly. It transpiles TypeScript to CommonJS JavaScript, then sends it by `postMessage` to `public/sandbox.html`, which is mounted as a hidden iframe with restrictive sandbox attributes. The iframe creates a Blob Web Worker for user code. Once the code loads, the iframe hands the app a `MessagePort` wired straight to that worker, and every autopilot call goes over it, so a race's drivers don't all queue behind the one thread that hosts the sandbox iframes.
 
-The worker blocks common network and storage APIs where feasible, including `fetch`, `XMLHttpRequest`, `WebSocket`, `importScripts`, `localStorage`, `sessionStorage`, `indexedDB`, and `caches`. Each autopilot call has a frame budget; if user code hangs, the iframe terminates and recreates the worker.
+The worker blocks common network and storage APIs where feasible, including `fetch`, `XMLHttpRequest`, `WebSocket`, `importScripts`, `localStorage`, `sessionStorage`, `indexedDB`, and `caches`. Because the worker runs user code, the app (`src/sandbox/SandboxClient.ts`) treats everything on the port as untrusted:
+
+- Each call has a frame budget. A call that reports going over it, or never answers, gets the worker restarted with the same code (wiping what the driver remembers), and calls still queued move to the new worker.
+- Anything on the port that isn't an answer to a call the app sent (a malformed message, an unknown or repeated call id) stops the runner until the next code load. So does a worker posting to the iframe page after loading. In a race, that driver is pulled off the road for the rest of the round.
 
 Current limitations:
 
