@@ -1,7 +1,7 @@
-import { FIXED_TIMESTEP, Simulation } from '../simulation';
+import { DRIVER_LATENCY_STEPS, FIXED_TIMESTEP, Simulation } from '../simulation';
 import type { AutopilotInput } from '../types';
 import type { ValidationIssue, ValidationMetrics, ValidationReport } from './protocol';
-import { raceSettings } from './raceSettings';
+import { DRIVER_TIMEOUT_MS, raceSettings } from './raceSettings';
 import { RACE_SCORING } from './scoring';
 
 /**
@@ -53,7 +53,19 @@ export const VALIDATION_RULES = {
   maxAtFaultCollisions: 3,
   /** A driver that errors or times out this many steps in a row (about 1 s) is stopped early. */
   maxConsecutiveFailures: 45,
+  /**
+   * Steps may take longer than the race's per-step budget this many times. In a race each such step
+   * restarts the driver, wiping what it remembers. The allowance absorbs a slow first call and the
+   * server's call overhead, which counts against the budget here but not in a race.
+   */
+  maxSlowSteps: 10,
 } as const;
+
+/**
+ * Thrown by a DriveStep when the driver has used up all the CPU time it gets for the test drive.
+ * Ends the drive at once with a "speed" rejection carrying this message.
+ */
+export class DriverTooSlowError extends Error {}
 
 /** Runs one autopilot step. Throwing counts as a failed step; the car coasts, as in a race. */
 export type DriveStep = (input: AutopilotInput) => unknown | Promise<unknown>;
@@ -63,6 +75,11 @@ export interface ValidationOptions {
   simulatedSeconds?: number;
   /** Epoch milliseconds after which the run stops and the driver is rejected as too slow. */
   deadline?: number;
+  /**
+   * Yield to the event loop every this many steps, outside the timed part of each step, so other
+   * work sharing the thread keeps running.
+   */
+  yieldEvery?: number;
 }
 
 const CANDIDATE_ID = 'candidate';
@@ -78,6 +95,9 @@ export async function runValidation(drive: DriveStep, options: ValidationOptions
   });
 
   let failedSteps = 0;
+  let slowSteps = 0;
+  let slowestStepMs = 0;
+  let steps = 0;
   let consecutiveFailures = 0;
   let firstError: string | undefined;
   let measuredSeconds = 0;
@@ -86,6 +106,8 @@ export async function runValidation(drive: DriveStep, options: ValidationOptions
   // Speeds over the last half second, to tell a car pulling away from one that is slow by choice.
   const accelerationWindow = Math.round(0.5 / FIXED_TIMESTEP);
   const recentSpeeds: number[] = [];
+  /** Answers waiting to be applied, oldest first: the car reacts DRIVER_LATENCY_STEPS steps late, as in a race. */
+  const delayedOutputs: unknown[] = [];
 
   while (simulation.currentTime < totalSeconds - 1e-9) {
     if (options.deadline !== undefined && Date.now() > options.deadline) {
@@ -96,12 +118,17 @@ export async function runValidation(drive: DriveStep, options: ValidationOptions
       };
     }
 
+    if (options.yieldEvery && ++steps % options.yieldEvery === 0) await new Promise((resolve) => setTimeout(resolve, 0));
     const input = simulation.createPlayerInput(CANDIDATE_ID, settings, FIXED_TIMESTEP);
     let output: unknown;
+    const stepStarted = performance.now();
     try {
       output = await drive(input);
       consecutiveFailures = 0;
     } catch (error) {
+      if (error instanceof DriverTooSlowError) {
+        return { passed: false, issues: [{ check: 'speed', message: error.message }], firstError };
+      }
       failedSteps += 1;
       consecutiveFailures += 1;
       firstError ??= error instanceof Error ? error.message : String(error);
@@ -117,8 +144,14 @@ export async function runValidation(drive: DriveStep, options: ValidationOptions
           firstError,
         };
       }
+    } finally {
+      const stepMs = performance.now() - stepStarted;
+      slowestStepMs = Math.max(slowestStepMs, stepMs);
+      if (stepMs > DRIVER_TIMEOUT_MS) slowSteps += 1;
     }
-    simulation.stepPlayers(FIXED_TIMESTEP, new Map([[CANDIDATE_ID, output]]), settings);
+    delayedOutputs.push(output);
+    const applied = delayedOutputs.length > DRIVER_LATENCY_STEPS ? delayedOutputs.shift() : undefined;
+    simulation.stepPlayers(FIXED_TIMESTEP, new Map([[CANDIDATE_ID, applied]]), settings);
 
     const [state] = simulation.getPlayerStates();
     recentSpeeds.push(state.speed);
@@ -148,6 +181,8 @@ export async function runValidation(drive: DriveStep, options: ValidationOptions
     collisions: state.collisions,
     atFaultCollisions: state.atFaultCollisions,
     failedSteps,
+    slowSteps,
+    slowestStepMs: Math.round(slowestStepMs),
   };
   const issues = judgeValidation(metrics);
   return { passed: issues.length === 0, issues, metrics, firstError };
@@ -171,6 +206,12 @@ export function judgeValidation(metrics: ValidationMetrics): ValidationIssue[] {
     issues.push({
       check: 'collisions',
       message: `The car caused ${metrics.atFaultCollisions} crashes in ${Math.round(metrics.simulatedSeconds)} s (up to ${rules.maxAtFaultCollisions} are allowed). Brake when the car ahead gets close, or use "Catch up to presenter" for a car that already does.`,
+    });
+  }
+  if ((metrics.slowSteps ?? 0) > rules.maxSlowSteps) {
+    issues.push({
+      check: 'speed',
+      message: `${metrics.slowSteps} steps took longer than ${DRIVER_TIMEOUT_MS} ms (slowest ${metrics.slowestStepMs} ms; up to ${rules.maxSlowSteps} are allowed). In a race, each one restarts your driver and wipes what it remembers between steps. Keep autopilot() light: avoid big loops or work that piles up over time.`,
     });
   }
   return issues;

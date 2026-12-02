@@ -16,51 +16,23 @@
         let currentCode = '';
         let currentVersion = 0;
         let worker = null;
-        let workerLoaded = false;
-        const pending = new Map();
-        // Runs reach the worker one at a time so each frame budget only counts that run's own time,
-        // even when the host pipelines several steps ahead.
-        const queue = [];
+        let workerReady = false;
 
-        const send = (message) => parent.postMessage(message, '*');
+        // Runs never pass through this page. Once a driver loads, the host gets a MessagePort wired
+        // straight to its worker, and times each run itself. This page only creates, restarts, and
+        // stops workers, and stops any worker that posts to it after loading: everything a driver
+        // legitimately sends after that goes over the port.
+        const send = (message, transfer) => parent.postMessage(message, '*', transfer || []);
 
         const isRecord = (value) => typeof value === 'object' && value !== null;
         const isLoadMessage = (value) =>
           isRecord(value) && value.type === 'load-code' && typeof value.version === 'number' && typeof value.js === 'string';
-        const isRunMessage = (value) =>
-          isRecord(value) &&
-          value.type === 'run-autopilot' &&
-          typeof value.id === 'number' &&
-          typeof value.timeoutMs === 'number' &&
-          isRecord(value.input);
+        const isRunnerMessage = (value, type) => isRecord(value) && value.type === type && value.version === currentVersion;
 
         const terminateWorker = () => {
           if (worker) worker.terminate();
           worker = null;
-          workerLoaded = false;
-          for (const [id, record] of pending) {
-            clearTimeout(record.timer);
-            send({ type: 'run-error', id, message: 'Autopilot code was restarted.' });
-          }
-          pending.clear();
-        };
-
-        const failQueued = () => {
-          for (const message of queue.splice(0)) send({ type: 'run-error', id: message.id, message: 'Autopilot code was restarted.' });
-        };
-
-        const pump = () => {
-          if (!worker || !workerLoaded || pending.size > 0 || queue.length === 0) return;
-          const message = queue.shift();
-          const timer = setTimeout(() => {
-            pending.delete(message.id);
-            terminateWorker();
-            if (currentCode) createWorker(currentCode, currentVersion);
-            send({ type: 'run-error', id: message.id, message: 'Autopilot exceeded the frame budget and was restarted.' });
-          }, Math.max(4, Math.min(100, message.timeoutMs)));
-
-          pending.set(message.id, { timer });
-          worker.postMessage({ type: 'run-autopilot', id: message.id, input: message.input, inspect: message.inspect !== false });
+          workerReady = false;
         };
 
         const createWorker = (code, version) => {
@@ -449,11 +421,12 @@
               });
             }
 
-            self.onmessage = (event) => {
-              const message = event.data;
+            let __port = null;
+            const __reply = (message) => __port.postMessage(message);
+            const __run = (message) => {
               if (!message || message.type !== 'run-autopilot' || typeof message.id !== 'number') return;
               if (typeof __autopilot !== 'function') {
-                __sandboxSend({ type: 'worker-error', id: message.id, message: 'Autopilot function is not loaded.' });
+                __reply({ type: 'run-error', id: message.id, message: 'Autopilot function is not loaded.' });
                 return;
               }
               const started = performance.now();
@@ -461,8 +434,8 @@
               __graphCount = 0;
               try {
                 const output = __autopilot(message.input);
-                __sandboxSend({
-                  type: 'worker-result',
+                __reply({
+                  type: 'run-result',
                   id: message.id,
                   output,
                   graphs: __graphCount ? __graphValues : undefined,
@@ -470,87 +443,70 @@
                   inspection: message.inspect === false ? undefined : __inspectionSnapshot()
                 });
               } catch (error) {
-                __sandboxSend({
-                  type: 'worker-error',
+                __reply({
+                  type: 'run-error',
                   id: message.id,
                   message: error && error.message ? String(error.message) : String(error),
                   stack: error && error.stack ? String(error.stack) : undefined
                 });
               }
             };
+            // The runner page hands over the host's port once the driver has loaded.
+            self.onmessage = (event) => {
+              if (__port || !event.data || event.data.type !== 'connect' || !event.ports[0]) return;
+              __port = event.ports[0];
+              __port.onmessage = (portEvent) => __run(portEvent.data);
+            };
           `;
 
           const blob = new Blob([workerSource], { type: 'text/javascript' });
           const url = URL.createObjectURL(blob);
-          worker = new Worker(url);
+          const created = new Worker(url);
           URL.revokeObjectURL(url);
+          worker = created;
 
-          worker.onmessage = (event) => {
+          created.onmessage = (event) => {
+            if (worker !== created) return;
             const message = event.data;
-            if (!isRecord(message) || typeof message.type !== 'string') return;
-            if (message.type === 'worker-loaded') {
-              workerLoaded = true;
-              send({ type: 'code-loaded', version });
-              pump();
+            const type = isRecord(message) ? message.type : undefined;
+            if (!workerReady && type === 'worker-loaded') {
+              workerReady = true;
+              const channel = new MessageChannel();
+              created.postMessage({ type: 'connect' }, [channel.port2]);
+              send({ type: 'code-loaded', version }, [channel.port1]);
               return;
             }
-            if (message.type === 'worker-load-error') {
+            if (!workerReady && type === 'worker-load-error') {
+              terminateWorker();
               send({ type: 'code-load-error', version, message: String(message.message || 'Unable to load user code.') });
-              // The worker still answers runs, with "not loaded" errors, so queued runs do not hang.
-              workerLoaded = true;
-              pump();
               return;
             }
-            if (message.type === 'worker-result') {
-              const record = pending.get(message.id);
-              if (record) {
-                clearTimeout(record.timer);
-                pending.delete(message.id);
-              }
-              send({
-                type: 'run-result',
-                id: message.id,
-                output: message.output,
-                durationMs: Number(message.durationMs || 0),
-                inspection: message.inspection,
-                graphs: message.graphs
-              });
-              pump();
-              return;
-            }
-            if (message.type === 'worker-error') {
-              const record = pending.get(message.id);
-              if (record) {
-                clearTimeout(record.timer);
-                pending.delete(message.id);
-              }
-              send({ type: 'run-error', id: message.id, message: String(message.message || 'Runtime error.'), stack: message.stack });
-              pump();
-            }
+            // Only the driver's own code posts here after loading, or posts anything else before.
+            terminateWorker();
+            send({ type: 'runner-misbehaved', version });
           };
 
-          worker.onerror = (event) => {
+          created.onerror = (event) => {
+            // Errors thrown later, from timers the driver set, are its own business.
+            if (worker !== created || workerReady) return;
+            terminateWorker();
             send({ type: 'code-load-error', version, message: event.message || 'Worker script failed.' });
           };
         };
 
         window.addEventListener('message', (event) => {
+          if (event.source !== parent) return;
           const message = event.data;
           if (isLoadMessage(message)) {
-            failQueued();
             createWorker(message.js, message.version);
             return;
           }
-
-          if (isRunMessage(message)) {
-            if (!worker) {
-              send({ type: 'run-error', id: message.id, message: 'Autopilot code is not loaded.' });
-              return;
-            }
-
-            queue.push(message);
-            pump();
+          // The host restarts a driver that blew its frame budget, with the same code and version.
+          if (isRunnerMessage(message, 'restart-runner') && currentCode) {
+            createWorker(currentCode, currentVersion);
+            return;
           }
+          if (isRunnerMessage(message, 'stop-runner')) terminateWorker();
         });
 
         send({ type: 'sandbox-ready' });

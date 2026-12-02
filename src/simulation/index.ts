@@ -1,4 +1,4 @@
-export { DEFAULT_SETTINGS, FIXED_TIMESTEP } from './defaults';
+export { DEFAULT_SETTINGS, DRIVER_LATENCY_STEPS, FIXED_TIMESTEP } from './defaults';
 export { Simulation, interpolateVehicleFrames } from './simulation';
 export type {
   PlayerRaceState,

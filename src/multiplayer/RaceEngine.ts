@@ -1,26 +1,20 @@
 import type { RenderSnapshot } from '../rendering';
-import { CompilerClient, SandboxClient } from '../sandbox';
-import { FIXED_TIMESTEP, Simulation, interpolateVehicleFrames, type PlayerRaceState, type VehicleFrame } from '../simulation';
+import { CompilerClient, SandboxClient, SandboxMisbehaviorError } from '../sandbox';
+import { DRIVER_LATENCY_STEPS, FIXED_TIMESTEP, Simulation, interpolateVehicleFrames, type PlayerRaceState, type VehicleFrame } from '../simulation';
 import { SeededRandom } from '../simulation/random';
 import type { PlaygroundSettings } from '../types';
 import type { DriverStatusUpdate, LeaderboardEntry, PlayerSummary, RoundPhase, RoundResult, RoundState } from './protocol';
-import { raceSettings } from './raceSettings';
+import { DRIVER_TIMEOUT_MS, raceSettings } from './raceSettings';
 import { RACE_SCORING, applyRoundResults, roundPoints, scoreRound, sortLeaderboard } from './scoring';
 
 export { raceSettings };
 
 const MAX_STEPS_PER_TICK = 4;
-const DRIVER_TIMEOUT_MS = 28;
 /** A driver that blows its frame budget this many steps in a row is pulled off the road until the next round. */
 const MAX_CONSECUTIVE_TIMEOUTS = 30;
 /** Rendering trails the simulation so there is usually a later step to interpolate toward. */
 const RENDER_DELAY_SECONDS = FIXED_TIMESTEP * 2;
 const MAX_FRAME_HISTORY = 12;
-/**
- * Drivers answer from sensor data this many steps old. Running a step behind lets every runner work
- * while the presenter renders, instead of stalling the race on the slowest round trip each step.
- */
-const DRIVER_LATENCY_STEPS = 1;
 
 export const PLAYER_COLORS = [
   '#ff5a5f', '#ffb400', '#00c2a8', '#3d8bff', '#b15cff', '#ff7ac6', '#7ed957', '#ff8a3d',
@@ -439,16 +433,16 @@ export class RaceEngine {
   }
 
   private handleRunError(racer: Racer, error: unknown): void {
+    if (error instanceof SandboxMisbehaviorError) {
+      this.bench(racer, `Your driver sent messages it was not asked for, so it was pulled off the road for the rest of round ${this.round}.`);
+      return;
+    }
     const message = formatError(error);
     if (/timed out|frame budget/i.test(message)) {
       racer.timeouts += 1;
-      if (racer.timeouts >= MAX_CONSECUTIVE_TIMEOUTS && !racer.benched) {
-        racer.benched = true;
-        this.simulation?.retirePlayer(racer.driver.playerId);
-        this.setStatus(
-          racer.driver,
-          racer.version,
-          'error',
+      if (racer.timeouts >= MAX_CONSECUTIVE_TIMEOUTS) {
+        this.bench(
+          racer,
           `Your driver kept exceeding its ${DRIVER_TIMEOUT_MS} ms time budget, so it was pulled off the road for the rest of round ${this.round}.`,
         );
       }
@@ -457,6 +451,13 @@ export class RaceEngine {
     if (racer.errorReported) return;
     racer.errorReported = true;
     this.setStatus(racer.driver, racer.version, 'error', `Runtime error in round ${this.round} (car coasts while it throws):\n${message}`);
+  }
+
+  private bench(racer: Racer, message: string): void {
+    if (racer.benched) return;
+    racer.benched = true;
+    this.simulation?.retirePlayer(racer.driver.playerId);
+    this.setStatus(racer.driver, racer.version, 'error', message);
   }
 
   private async prepareSandbox(driver: Driver): Promise<boolean> {

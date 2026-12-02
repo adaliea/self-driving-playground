@@ -42,11 +42,18 @@ describe('conditional PID sandbox telemetry', () => {
       worker, { now: () => now }, { now: () => now },
     );
     expect(messages[0].type).toBe('worker-loaded');
+    // Runs arrive over the port the runner page hands the worker once it has loaded.
+    const replies: typeof messages = [];
+    const port = {
+      postMessage: (message: typeof messages[number]) => replies.push(message),
+      onmessage: undefined as undefined | ((event: { data: unknown }) => void),
+    };
+    worker.onmessage!({ data: { type: 'connect' }, ports: [port] } as { data: unknown });
 
     let previousTerms;
     for (const [id, distance] of [undefined, 8, undefined, 12, undefined].entries()) {
       now += 110;
-      worker.onmessage!({ data: {
+      port.onmessage!({ data: {
         type: 'run-autopilot', id,
         input: {
           dt: 1 / 45,
@@ -55,8 +62,8 @@ describe('conditional PID sandbox telemetry', () => {
           laneLines: { left: [], right: [], farLeft: [], farRight: [] },
         },
       } });
-      const message = messages[messages.length - 1];
-      expect(message.type, message.message).toBe('worker-result');
+      const message = replies[replies.length - 1];
+      expect(message.type, message.message).toBe('run-result');
       const cards = pidTelemetryFromInspection({
         version: 1, running: true, manifest: compiled.inspection, snapshot: message.inspection,
       });

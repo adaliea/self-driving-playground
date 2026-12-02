@@ -10,10 +10,10 @@ export const MAX_SOURCE_BYTES = 64 * 1024;
 export const MAX_MESSAGE_BYTES = MAX_SOURCE_BYTES + 4 * 1024;
 export const MIN_SUBMIT_INTERVAL_MS = 3000;
 /**
- * The presenter steps every car every 22 ms. Simulation alone measured ~8 ms per step (p95 ~12 ms)
- * at 50 players, plus each driver's sandbox round trip.
+ * The presenter steps every car every 22 ms. On a 16-core laptop (`bench/race.html`), 100 drivers
+ * kept the race in real time at 56 fps; each runner also takes about 30 MB of the presenter's memory.
  */
-export const MAX_PLAYERS_PER_ROOM = 50;
+export const MAX_PLAYERS_PER_ROOM = 100;
 
 export type RoundPhase = 'lobby' | 'racing' | 'intermission';
 
@@ -104,9 +104,13 @@ export interface ValidationMetrics {
   collisions: number;
   atFaultCollisions: number;
   failedSteps: number;
+  /** Steps that took longer than the race's per-step budget. Missing in reports from older servers. */
+  slowSteps?: number;
+  /** Longest single step, in ms. */
+  slowestStepMs?: number;
 }
 
-export type ValidationCheck = 'blocking' | 'collisions' | 'errors' | 'compile' | 'timeout' | 'unavailable';
+export type ValidationCheck = 'blocking' | 'collisions' | 'errors' | 'speed' | 'compile' | 'timeout' | 'unavailable';
 
 export interface ValidationIssue {
   check: ValidationCheck;
