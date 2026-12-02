@@ -40,12 +40,12 @@ export function BeforeRacing() {
 
       <div className={`flex min-h-0 flex-col overflow-hidden ${panel}`}>
         <div className="flex items-center gap-3 border-b-[3px] border-[#1d1b2e] px-5 py-2" style={{ background: mint }}>
-          <span className="rounded-lg border-[3px] border-[#1d1b2e] bg-white px-2 text-base font-black">Unlocked</span>
+          <span className="rounded-lg border-[3px] border-[#1d1b2e] bg-white px-2 text-lg font-black">Unlocked</span>
           <span className="text-2xl font-black">Fastest Lane Selection</span>
         </div>
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-4 p-5">
           <div className="min-h-0 overflow-hidden rounded-xl border-[3px] border-[#1d1b2e] bg-[#070b0d] p-3">
-            <ToolboxVisual snippetId="fastest-lane" />
+            <ToolboxVisual snippetId="fastest-lane" variant="slide" />
           </div>
           <div className="grid gap-3">
             <p className="text-xl font-bold leading-snug">
@@ -243,7 +243,7 @@ function LaneChangePanel({
         <div className="flex flex-col justify-center gap-1 border-l-[3px] border-[#1d1b2e] px-4 py-2">
           <MiniChart label="steering" run={run} index={index} pick={(entry) => entry.steering} range={1} color={color} />
           <MiniChart label="sideways speed" run={run} index={index} pick={(entry) => entry.sidewaysSpeed} range={8} color={color} />
-          <div className="text-base font-black opacity-70">
+          <div className="text-lg font-black opacity-70">
             {overshoot > 0.3
               ? `Overshot the new lane by ${overshoot.toFixed(1)} m`
               : time > CHANGE_AT + 4
@@ -282,7 +282,7 @@ function MiniChart({
     .join('');
   return (
     <div>
-      <div className="text-sm font-black opacity-60">{label}</div>
+      <div className="text-lg font-black opacity-60">{label}</div>
       <svg viewBox={`0 0 ${width} ${height}`} className="h-14 w-full" preserveAspectRatio="none">
         <line x1={0} x2={width} y1={height / 2} y2={height / 2} stroke={ink} strokeOpacity={0.3} strokeWidth={2} vectorEffect="non-scaling-stroke" />
         <path d={line} fill="none" stroke={color === mint ? '#009e88' : color} strokeWidth={4} vectorEffect="non-scaling-stroke" />
@@ -320,7 +320,7 @@ export function LateralVelocityExplainer() {
             <li>Tune one simple gain: how quickly to slide back toward the center.</li>
           </ul>
           <CodeBlock>
-            <Comment>{'// Outer loop: how fast to slide toward the lane center, in m/s.'}</Comment>
+            <Comment>{'// Outer loop: how fast to slide to the center, in m/s.'}</Comment>
             {'\n'}
             <Keyword>const</Keyword> lateralPid = createPidController({'{'}
             {'\n  '}kp: <NumberLiteral>1</NumberLiteral>, ki: <NumberLiteral>0</NumberLiteral>, kd: <NumberLiteral>0</NumberLiteral>,
@@ -340,7 +340,7 @@ export function LateralVelocityExplainer() {
           </div>
           <div className="min-h-0 flex-1 p-4">
             <div className="h-full overflow-hidden rounded-xl border-[3px] border-[#1d1b2e] bg-[#070b0d] p-3">
-              <ToolboxVisual snippetId="lateral-velocity" />
+              <ToolboxVisual snippetId="lateral-velocity" variant="slide" />
             </div>
           </div>
         </div>
@@ -353,15 +353,15 @@ function FlowBox({ color, title, detail }: { color: string; title: string; detai
   return (
     <div className="min-w-0 flex-1 rounded-2xl border-[3px] border-[#1d1b2e] px-4 py-3 text-center" style={{ background: color }}>
       <div className="text-2xl font-black leading-tight">{title}</div>
-      <div className="mt-1 font-mono text-base font-bold opacity-75">{detail}</div>
+      <div className="mt-1 font-mono text-lg font-bold opacity-75">{detail}</div>
     </div>
   );
 }
 
 function FlowArrow({ progress, label }: { progress: number; label: string }) {
   return (
-    <div className="flex w-56 shrink-0 flex-col items-center">
-      <span className="mb-1 font-mono text-sm font-bold">{label}</span>
+    <div className="flex w-[17rem] shrink-0 flex-col items-center">
+      <span className="mb-1 font-mono text-lg font-bold">{label}</span>
       <div className="relative h-3 w-full rounded-full bg-[#1d1b2e]/15">
         <div className="absolute -right-1 top-1/2 h-0 w-0 -translate-y-1/2 border-y-[10px] border-l-[14px] border-y-transparent border-l-[#1d1b2e]" />
         <div

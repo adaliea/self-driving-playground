@@ -358,7 +358,7 @@ export function HostView() {
             <div className="mt-2 text-lg font-bold opacity-70">or enter code</div>
             <div className="text-7xl font-black tracking-[0.25em]">{session?.roomCode ?? '·····'}</div>
             <div className="mt-6 flex flex-wrap justify-center gap-2">
-              {ui.drivers.length === 0 ? <span className="font-bold opacity-60">Waiting for drivers…</span> : null}
+              {ui.drivers.length === 0 ? <span className="text-lg font-bold opacity-60">Waiting for drivers…</span> : null}
               {ui.drivers.map((driver) => (
                 <DriverChip key={driver.playerId} driver={driver} />
               ))}

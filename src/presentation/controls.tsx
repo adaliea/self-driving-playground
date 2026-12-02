@@ -27,7 +27,7 @@ export function DeckButton({ onClick, children }: { onClick: () => void; childre
     <button
       type="button"
       onClick={onClick}
-      className="rounded-xl border-[3px] border-[#1d1b2e] bg-white px-3 py-2 text-base font-black shadow-[3px_3px_0_#1d1b2e] transition-transform hover:-translate-y-0.5 active:translate-y-0.5"
+      className="rounded-xl border-[3px] border-[#1d1b2e] bg-white px-3 py-2 text-lg font-black shadow-[3px_3px_0_#1d1b2e] transition-transform hover:-translate-y-0.5 active:translate-y-0.5"
       style={{ color: ink }}
     >
       {children}

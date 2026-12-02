@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import App from '../App';
 import { writeStoredJson } from '../multiplayer/connection';
 import { HOST_SESSION_KEY, useHostRoom, type HostRoom } from '../multiplayer/hostRoom';
@@ -162,9 +162,11 @@ const SLIDES: Slide[] = [
 /** The /host race screen. Leaving the slide stops the race; coming back starts again from the lobby. */
 function RaceScreen() {
   return (
-    <Suspense fallback={null}>
-      <HostView />
-    </Suspense>
+    <div data-text-floor className="contents">
+      <Suspense fallback={null}>
+        <HostView />
+      </Suspense>
+    </div>
   );
 }
 
@@ -211,6 +213,12 @@ function roomHasProgress(room: HostRoom): boolean {
 
 export function Presentation() {
   useState(applyFreshStart);
+  // Scales the deck's rem sizes to the screen. Only here, so /host and the playground keep theirs.
+  useLayoutEffect(() => {
+    document.documentElement.classList.add('deck-scale');
+    return () => document.documentElement.classList.remove('deck-scale');
+  }, []);
+  const deckRem = useDeckRem();
   const room = useHostRoom();
   const [index, setIndex] = useState(readSlideFromHash);
   const slide = SLIDES[index];
@@ -308,6 +316,8 @@ export function Presentation() {
         className={`${STAGE} overflow-hidden ${panel} ${slide.editor ? 'deck-enter' : 'pointer-events-none'}`}
         style={{ visibility: slide.editor ? 'visible' : 'hidden' }}
         aria-hidden={!slide.editor}
+        data-deck-app
+        data-text-floor
       >
         <App
           embedded
@@ -315,18 +325,40 @@ export function Presentation() {
           storageNamespace={editorSetup.storageNamespace}
           lockedHelpers={room.presentation.lockedHelpers}
           settingsPush={settingsPush}
-          editorFontSize={16}
+          editorFontSize={Math.max(16, Math.round(deckRem))}
           active={Boolean(slide.editor)}
         />
       </div>
 
       {/* Full-screen slides like the race show the room code themselves; keep the controls out of their way. */}
-      <div className={`absolute z-20 flex items-start gap-3 ${slide.ownsChrome ? 'left-4 top-[7.5rem]' : 'right-6 top-6'}`}>
+      <div data-deck-chrome data-text-floor className={`absolute z-20 flex items-start gap-3 ${slide.ownsChrome ? 'left-4 top-[7.5rem]' : 'right-6 top-6'}`}>
         <DeckNav index={index} total={SLIDES.length} onGo={go} room={room} />
         {slide.id === 'title' || slide.id === 'thanks' || slide.ownsChrome ? null : <JoinBadge room={room} />}
       </div>
     </div>
   );
+}
+
+/** Matches html.deck-scale in index.css. */
+const DECK_HEIGHT_REM = 67.5;
+const DECK_MIN_WIDTH_REM = 96;
+
+function deckRemPx(): number {
+  return Math.min(window.innerHeight / DECK_HEIGHT_REM, window.innerWidth / DECK_MIN_WIDTH_REM);
+}
+
+/**
+ * The deck's rem in pixels. The code editor's font is in pixels, so it follows this to stay the same
+ * size on the slide as everything else, but never drops below 16px so code stays readable.
+ */
+function useDeckRem(): number {
+  const [rem, setRem] = useState(deckRemPx);
+  useEffect(() => {
+    const onResize = () => setRem(deckRemPx());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return rem;
 }
 
 function readSlideFromHash(): number {
@@ -354,14 +386,14 @@ function JoinBadge({ room }: { room: HostRoom }) {
   const connected = room.players.filter((player) => player.connected).length;
   return (
     <div className={`px-4 py-2 ${panel}`}>
-      <div className="text-sm font-black opacity-60">Join at {joinHost()}</div>
+      <div className="text-lg font-black opacity-60">Join at {joinHost()}</div>
       <div className="flex items-center gap-3">
         <span className="text-4xl font-black tracking-[0.2em]">{room.roomCode ?? '·····'}</span>
         <span className="rounded-full border-[3px] border-[#1d1b2e] px-2.5 text-lg font-black tabular-nums" style={{ background: sun }}>
           {connected} 👋
         </span>
       </div>
-      {room.status !== 'open' ? <div className="text-xs font-black" style={{ color: cherry }}>{room.status}…</div> : null}
+      {room.status !== 'open' ? <div className="text-base font-black" style={{ color: cherry }}>{room.status}…</div> : null}
     </div>
   );
 }
@@ -374,7 +406,7 @@ function DeckNav({ index, total, onGo, room }: { index: number; total: number; o
         <NavButton label="Previous slide" onClick={() => onGo(-1)} disabled={index === 0}>
           ◀
         </NavButton>
-        <span className="px-1 text-base font-black tabular-nums">
+        <span className="px-1 text-lg font-black tabular-nums">
           {index + 1}/{total}
         </span>
         <NavButton label="Next slide" onClick={() => onGo(1)} disabled={index === total - 1}>
@@ -562,7 +594,7 @@ function ThanksSlide() {
           >
             <img src="/better-lyrics-logo.png" alt="Better Lyrics logo" className="h-16 w-16 shrink-0" />
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-black opacity-60">Also from me: a project I maintain</span>
+              <span className="block text-lg font-black opacity-60">Also from me: a project I maintain</span>
               <span className="block text-2xl font-black">Better Lyrics</span>
               <span className="block text-lg font-bold opacity-75">Free, open-source time-synced lyrics for YouTube Music, used by about 140k people every week.</span>
             </span>

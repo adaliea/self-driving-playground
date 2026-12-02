@@ -243,7 +243,7 @@ function Chart({ history, now }: { history: Sample[]; now: number }) {
           style={{ top: `calc(0.75rem + (100% - 1.5rem) * ${1 - trackFraction(last.position)})`, background: cherry }}
         />
       ) : null}
-      <div className="absolute left-5 top-3 flex gap-5 text-base font-black">
+      <div className="absolute left-5 top-3 flex gap-5 text-lg font-black">
         <span className="flex items-center gap-2">
           <span className="inline-block h-1 w-8 border-t-[3px] border-dashed border-[#1d1b2e]" /> where the flag is
         </span>
@@ -330,7 +330,7 @@ function GainSlider({
         className="mt-2 w-full"
         style={{ accentColor: color }}
       />
-      <span className="block text-sm font-bold opacity-70">{children}</span>
+      <span className="block text-lg font-bold leading-snug opacity-70">{children}</span>
     </label>
   );
 }
