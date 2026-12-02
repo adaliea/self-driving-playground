@@ -1,6 +1,6 @@
 import type { RenderSnapshot } from '../rendering';
 import { CompilerClient, SandboxClient } from '../sandbox';
-import { FIXED_TIMESTEP, Simulation, interpolateVehicleFrames, type PlayerRaceState, type VehicleFrame } from '../simulation';
+import { DRIVER_LATENCY_STEPS, FIXED_TIMESTEP, Simulation, interpolateVehicleFrames, type PlayerRaceState, type VehicleFrame } from '../simulation';
 import { SeededRandom } from '../simulation/random';
 import type { PlaygroundSettings } from '../types';
 import type { DriverStatusUpdate, LeaderboardEntry, PlayerSummary, RoundPhase, RoundResult, RoundState } from './protocol';
@@ -16,11 +16,6 @@ const MAX_CONSECUTIVE_TIMEOUTS = 30;
 /** Rendering trails the simulation so there is usually a later step to interpolate toward. */
 const RENDER_DELAY_SECONDS = FIXED_TIMESTEP * 2;
 const MAX_FRAME_HISTORY = 12;
-/**
- * Drivers answer from sensor data this many steps old. Running a step behind lets every runner work
- * while the presenter renders, instead of stalling the race on the slowest round trip each step.
- */
-const DRIVER_LATENCY_STEPS = 1;
 
 export const PLAYER_COLORS = [
   '#ff5a5f', '#ffb400', '#00c2a8', '#3d8bff', '#b15cff', '#ff7ac6', '#7ed957', '#ff8a3d',

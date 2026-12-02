@@ -1,4 +1,4 @@
-import { FIXED_TIMESTEP, Simulation } from '../simulation';
+import { DRIVER_LATENCY_STEPS, FIXED_TIMESTEP, Simulation } from '../simulation';
 import type { AutopilotInput } from '../types';
 import type { ValidationIssue, ValidationMetrics, ValidationReport } from './protocol';
 import { raceSettings } from './raceSettings';
@@ -86,6 +86,8 @@ export async function runValidation(drive: DriveStep, options: ValidationOptions
   // Speeds over the last half second, to tell a car pulling away from one that is slow by choice.
   const accelerationWindow = Math.round(0.5 / FIXED_TIMESTEP);
   const recentSpeeds: number[] = [];
+  /** Answers waiting to be applied, oldest first: the car reacts DRIVER_LATENCY_STEPS steps late, as in a race. */
+  const delayedOutputs: unknown[] = [];
 
   while (simulation.currentTime < totalSeconds - 1e-9) {
     if (options.deadline !== undefined && Date.now() > options.deadline) {
@@ -118,7 +120,9 @@ export async function runValidation(drive: DriveStep, options: ValidationOptions
         };
       }
     }
-    simulation.stepPlayers(FIXED_TIMESTEP, new Map([[CANDIDATE_ID, output]]), settings);
+    delayedOutputs.push(output);
+    const applied = delayedOutputs.length > DRIVER_LATENCY_STEPS ? delayedOutputs.shift() : undefined;
+    simulation.stepPlayers(FIXED_TIMESTEP, new Map([[CANDIDATE_ID, applied]]), settings);
 
     const [state] = simulation.getPlayerStates();
     recentSpeeds.push(state.speed);

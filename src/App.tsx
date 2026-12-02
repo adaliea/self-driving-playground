@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { RenderTelemetry } from './rendering';
 import { CanvasRenderer } from './rendering';
-import { DEFAULT_SETTINGS, FIXED_TIMESTEP, Simulation } from './simulation';
+import { DEFAULT_SETTINGS, DRIVER_LATENCY_STEPS, FIXED_TIMESTEP, Simulation } from './simulation';
 import {
   CompilerClient,
   describeCompilerStatus,
@@ -11,9 +11,10 @@ import {
   type CompileWarning,
   type CompilerStatus,
   type GraphValues,
+  type SandboxRunResult,
 } from './sandbox';
 import { controllerExamples, defaultControllerExample, toolboxSnippets, visibleToolboxSource, type ControllerExample } from './toolbox';
-import type { PlaygroundSettings } from './types';
+import type { AutopilotInput, PlaygroundSettings } from './types';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -124,6 +125,8 @@ function App({
   const compileSequenceRef = useRef(0);
   const runtimeErrorRef = useRef<string | undefined>(undefined);
   const graphsRef = useRef<GraphValues>();
+  /** Driver runs still in flight, oldest first; see DRIVER_LATENCY_STEPS. Replaced on reset. */
+  const driverRunsRef = useRef<Promise<DriverRun>[]>([]);
   /** The last code loaded into the runner, kept so Reset can reload it fresh. */
   const loadedProgramRef = useRef<{ js: string; inspection: CompileResult['inspection'] }>();
   /** Loads in flight; overlapping compiles can have more than one. */
@@ -288,6 +291,32 @@ function App({
     let accumulator = 0;
     let lastTelemetryUpdate = 0;
 
+    const startDriverRun = (input: AutopilotInput): Promise<DriverRun> => {
+      const sandbox = sandboxRef.current;
+      if (!codeLoadedRef.current || !sandbox) return Promise.resolve({ output: IDLE_OUTPUT });
+      return sandbox.run(input, 28).then(
+        (result) => ({ output: result.output, result }),
+        (error: unknown) => ({ output: IDLE_OUTPUT, error: formatRunnerError(error) }),
+      );
+    };
+
+    const showDriverRun = (run: DriverRun) => {
+      if (run.result) {
+        graphsRef.current = run.result.graphs;
+        if (run.result.inspection) inspectionStoreRef.current!.updateSnapshot(run.result.inspection);
+        if (runtimeErrorRef.current) {
+          runtimeErrorRef.current = undefined;
+          setRuntimeError(undefined);
+        }
+      } else if (run.error && !RESTARTED_PATTERN.test(run.error)) {
+        graphsRef.current = undefined;
+        if (runtimeErrorRef.current !== run.error) {
+          runtimeErrorRef.current = run.error;
+          setRuntimeError(run.error);
+        }
+      }
+    };
+
     const frame = async (now: number) => {
       if (disposed) return;
       const elapsed = Math.min(0.08, Math.max(0, (now - previous) / 1000));
@@ -300,31 +329,16 @@ function App({
         let steps = 0;
 
         while (accumulator >= FIXED_TIMESTEP && steps < 3 && !disposed) {
-          const input = simulation.createEgoInput(settingsSnapshot, FIXED_TIMESTEP);
-          let output: unknown = { motor: 0, steering: 0 };
-
-          if (codeLoadedRef.current && sandboxRef.current) {
-            try {
-              const runResult = await sandboxRef.current.run(input, 28);
-              output = runResult.output;
-              graphsRef.current = runResult.graphs;
-              if (runResult.inspection) inspectionStoreRef.current!.updateSnapshot(runResult.inspection);
-              if (runtimeErrorRef.current) {
-                runtimeErrorRef.current = undefined;
-                setRuntimeError(undefined);
-              }
-            } catch (error) {
-              const message = formatRunnerError(error);
-              output = { motor: 0, steering: 0 };
-              graphsRef.current = undefined;
-              if (runtimeErrorRef.current !== message) {
-                runtimeErrorRef.current = message;
-                setRuntimeError(message);
-              }
-            }
-          }
-
-          simulation.step(FIXED_TIMESTEP, output, settingsSnapshot);
+          // Like a race: send the driver this step's sensors, then apply its answer from the step before,
+          // so the runner works on the next answer while this frame steps and renders.
+          const driverRuns = driverRunsRef.current;
+          driverRuns.push(startDriverRun(simulation.createEgoInput(settingsSnapshot, FIXED_TIMESTEP)));
+          const run = driverRuns.length > DRIVER_LATENCY_STEPS ? await driverRuns.shift()! : undefined;
+          // A reset while the driver ran makes this answer stale; drop it rather than step the fresh simulation.
+          if (disposed || driverRunsRef.current !== driverRuns) break;
+          if (run) showDriverRun(run);
+          // The car coasts until the first answer is due.
+          simulation.step(FIXED_TIMESTEP, run?.output, settingsSnapshot);
           accumulator -= FIXED_TIMESTEP;
           steps += 1;
         }
@@ -357,6 +371,7 @@ function App({
 
   const resetSimulation = useCallback(() => {
     simulationRef.current!.reset(settingsRef.current);
+    driverRunsRef.current = [];
     // Reload the driver too, so state it keeps between ticks (PID integrals, a remembered lane) starts fresh.
     // While a load is already in flight it gives a fresh driver anyway; a second load would only race it.
     const program = loadedProgramRef.current;
@@ -384,6 +399,7 @@ function App({
     const defaults = { ...baseSettings };
     updateSettings(defaults);
     simulationRef.current!.reset(defaults);
+    driverRunsRef.current = [];
     const snapshot = simulationRef.current!.getSnapshot(defaults);
     rendererRef.current?.render(snapshot);
     setTelemetry(snapshot.telemetry);
@@ -535,6 +551,17 @@ function App({
 function formatError(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+const IDLE_OUTPUT = { motor: 0, steering: 0 };
+/** Runs cut short by a code reload; the next answer comes from the new code, so they are not worth reporting. */
+const RESTARTED_PATTERN = /^Autopilot code was restarted\.$/;
+
+/** One driver answer: its output, plus the run result or error to show once it is applied. */
+interface DriverRun {
+  output: unknown;
+  result?: SandboxRunResult;
+  error?: string;
 }
 
 function formatRunnerError(error: unknown): string {
