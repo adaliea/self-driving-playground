@@ -57,6 +57,8 @@ npm run traffic:report -- --density 0.9 --runs 3 --seconds 90 --warmup 15 --star
 
 This runs built-in traffic outside the user-code runner and reports traffic wave strength, speed spread, physical clearance, lane-keeping quality, assigned-lane exits, road exits, flow, collision events, hard braking events, lane changes, and per-personality behavior. Use `--noisy-lanes`, `--noisy-vehicles`, `--actuator-variation`, or `--json` for alternate test modes.
 
+Presenter load test: with `npm run dev` running, open `/bench/race.html?players=40` in the browser you'll present from, and keep the tab in front. It races that many copies of a driver through the real race engine, tick loop and renderer, then shows (and stores in `window.benchResult`) how close to real time the race ran (`realtime`, 1 = keeping up), the rendered frame rate, and how many drivers timed out or were benched. Options: `seconds` (measured time, after a 3 s warm-up), `driver` (example id, default `checkpoint-race-ready`), `busy` (extra ms of CPU per driver call, to stand in for heavier drivers), and `render=0` to leave out drawing.
+
 ## Multiplayer Races
 
 Open `/host` on the presenter screen. It creates a room and shows a five-character code. Players open the site root `/` (or `/play/CODE`), enter the code and a display name, then use the normal editor and simulator to practice. **Submit to race** sends the current code once it compiles locally. The solo playground, with every example, lives at `/playground`.
