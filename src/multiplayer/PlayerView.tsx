@@ -23,6 +23,7 @@ import {
 } from './protocol';
 import { raceSettings, DEFAULT_RACE_CONFIG } from './RaceEngine';
 import { RACE_SCORING } from './scoring';
+import { DRIVER_TIMEOUT_MS } from './raceSettings';
 import { VALIDATION_RULES, kmh, percent } from './validation';
 
 const PLAYER_NAME_KEY = 'self-driving-playground:player-name:v1';
@@ -309,11 +310,12 @@ function RaceBar({
   const unchanged = state.submittedSource !== undefined && state.submittedSource === context.code;
   const validating = state.validation?.phase === 'validating';
   // Test drives are seeded from the code, so resubmitting rejected code would only fail again.
-  // Server hiccups (the test drive couldn't run or ran out of time) are worth retrying with the same code.
+  // Server hiccups (the test drive couldn't run or ran out of time) are worth retrying with the same code,
+  // and so are speed rejections, since step times vary with server load.
   const rejectedUnchanged =
     state.validation?.phase === 'rejected' &&
     state.validation.source === context.code &&
-    !state.validation.report.issues.some((issue) => issue.check === 'unavailable' || issue.check === 'timeout');
+    !state.validation.report.issues.some((issue) => issue.check === 'unavailable' || issue.check === 'timeout' || issue.check === 'speed');
   const submissionsOpen = state.presentation.submissionsOpen;
   const status = submissionsOpen ? describeStatus(state, session.playerId) : undefined;
   const secondsLeft = state.round.endsAt ? Math.max(0, Math.ceil((state.round.endsAt - Date.now()) / 1000)) : undefined;
@@ -583,6 +585,9 @@ function RuleList() {
         </li>
         <li>causing more than {rules.maxAtFaultCollisions} crashes</li>
         <li>erroring or timing out for a whole second</li>
+        <li>
+          taking longer than {DRIVER_TIMEOUT_MS} ms for a step more than {rules.maxSlowSteps} times, or running out of CPU time
+        </li>
       </ul>
     </>
   );
@@ -609,6 +614,14 @@ function MetricTable({ report }: { report: ValidationReport }) {
     { label: 'Distance', value: `${Math.round(metrics.distance)} m in ${Math.round(metrics.simulatedSeconds)} s`, failed: false },
   ];
   if (metrics.failedSteps > 0) rows.push({ label: 'Steps that errored', value: String(metrics.failedSteps), failed: false });
+  if (metrics.slowSteps) {
+    rows.push({
+      label: `Steps over ${DRIVER_TIMEOUT_MS} ms`,
+      value: `${metrics.slowSteps} (slowest ${metrics.slowestStepMs} ms)`,
+      limit: `max ${rules.maxSlowSteps}`,
+      failed: metrics.slowSteps > rules.maxSlowSteps,
+    });
+  }
   return (
     <table className="mt-2 w-full border-t border-border pt-1 tabular-nums">
       <tbody>

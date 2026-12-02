@@ -1,7 +1,8 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { ValidationReport } from '../src/multiplayer/protocol';
-import { runValidation } from '../src/multiplayer/validation';
+import { DriverTooSlowError, runValidation } from '../src/multiplayer/validation';
 import { driverWorkerModule } from '../src/sandbox/runnerSource';
+import { FIXED_TIMESTEP } from '../src/simulation';
 import type { AutopilotInput } from '../src/types';
 import type { Env } from './room';
 
@@ -16,6 +17,8 @@ const VALIDATION_DEADLINE_MS = 45_000;
  * through. Yielding to the event loop every few steps (about 20 ms of simulation) keeps the room live.
  */
 const YIELD_EVERY_STEPS = 8;
+/** How the runtime reports a driver isolate that used up DRIVER_CPU_MS. */
+const CPU_LIMIT_PATTERN = /exceeded CPU/i;
 
 interface DriverSession {
   step(input: AutopilotInput): Promise<unknown>;
@@ -58,10 +61,19 @@ export class Validator extends WorkerEntrypoint<Env> {
     let steps = 0;
     return runValidation(
       async (input) => {
-        if (++steps % YIELD_EVERY_STEPS === 0) await new Promise((resolve) => setTimeout(resolve, 0));
-        return withTimeout(session.step(input), STEP_TIMEOUT_MS);
+        steps += 1;
+        try {
+          return await withTimeout(session.step(input), STEP_TIMEOUT_MS);
+        } catch (error) {
+          if (!CPU_LIMIT_PATTERN.test(errorMessage(error))) throw error;
+          const averageMs = (DRIVER_CPU_MS / steps).toFixed(1);
+          throw new DriverTooSlowError(
+            `Your driver ran out of CPU time ${(steps * FIXED_TIMESTEP).toFixed(1)} s into the test drive: it averaged more than ${averageMs} ms per step. ` +
+              'Every driver in a race shares the presenter\'s laptop, so keep autopilot() light: avoid big loops or work that piles up over time.',
+          );
+        }
       },
-      { seed, deadline },
+      { seed, deadline, yieldEvery: YIELD_EVERY_STEPS },
     );
   }
 }

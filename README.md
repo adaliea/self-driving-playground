@@ -75,8 +75,10 @@ Inside a room, players start from the talk starter (bang-bang motor control with
 The room server test-drives each submission before it may race (`worker/validator.ts`, rules in `src/multiplayer/validation.ts`). It compiles the code with the editor's compiler, loads the driver into its own [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) isolate with no network access, and runs a 30 s solo drive in race conditions (noise on, no assists). To keep it cheap, traffic is only simulated from 120 m behind to 320 m ahead of the test car instead of the race's 250 m / 820 m, with density raised to 0.58 so the car sees as much traffic as the race-sized window gives at 0.55. The seed comes from the room secret and the source, so identical code always gets the same verdict. A submission is rejected if it:
 
 - spends more than 20% of the drive under 54 km/h without a slower car within 60 m ahead and without accelerating (parked, crawling, or coasting cars),
-- causes more than 3 collisions, or
-- throws or times out for 45 steps in a row.
+- causes more than 3 collisions,
+- throws or times out for 45 steps in a row,
+- takes longer than 28 ms (the race's per-step budget) for more than 10 steps, or
+- uses up its 5 s of CPU for the drive, about 3.7 ms per step on average.
 
 Rejected code never reaches the presenter, and the player's previous version keeps racing. Each validation uses about 1 s of CPU, and at most 3 run at once per room. This needs the Workers Paid plan, since Dynamic Workers aren't available on the free plan. Validation is a filter, not a guarantee: a driver that behaves for 30 s and then misbehaves will pass.
 

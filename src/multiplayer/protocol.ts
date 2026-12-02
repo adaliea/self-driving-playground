@@ -104,9 +104,13 @@ export interface ValidationMetrics {
   collisions: number;
   atFaultCollisions: number;
   failedSteps: number;
+  /** Steps that took longer than the race's per-step budget. Missing in reports from older servers. */
+  slowSteps?: number;
+  /** Longest single step, in ms. */
+  slowestStepMs?: number;
 }
 
-export type ValidationCheck = 'blocking' | 'collisions' | 'errors' | 'compile' | 'timeout' | 'unavailable';
+export type ValidationCheck = 'blocking' | 'collisions' | 'errors' | 'speed' | 'compile' | 'timeout' | 'unavailable';
 
 export interface ValidationIssue {
   check: ValidationCheck;

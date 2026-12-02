@@ -4,13 +4,12 @@ import { DRIVER_LATENCY_STEPS, FIXED_TIMESTEP, Simulation, interpolateVehicleFra
 import { SeededRandom } from '../simulation/random';
 import type { PlaygroundSettings } from '../types';
 import type { DriverStatusUpdate, LeaderboardEntry, PlayerSummary, RoundPhase, RoundResult, RoundState } from './protocol';
-import { raceSettings } from './raceSettings';
+import { DRIVER_TIMEOUT_MS, raceSettings } from './raceSettings';
 import { RACE_SCORING, applyRoundResults, roundPoints, scoreRound, sortLeaderboard } from './scoring';
 
 export { raceSettings };
 
 const MAX_STEPS_PER_TICK = 4;
-const DRIVER_TIMEOUT_MS = 28;
 /** A driver that blows its frame budget this many steps in a row is pulled off the road until the next round. */
 const MAX_CONSECUTIVE_TIMEOUTS = 30;
 /** Rendering trails the simulation so there is usually a later step to interpolate toward. */
