@@ -16,24 +16,24 @@ export function BeforeRacing() {
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)] gap-5">
       <div className={`flex min-h-0 flex-col gap-4 overflow-auto p-6 ${panel}`}>
-        <h2 className="text-3xl font-black">How racing works</h2>
-        <ol className="grid gap-4">
+        <h2 className="text-4xl font-black">How racing works</h2>
+        <ol className="flex flex-1 flex-col justify-evenly gap-6">
           {RACE_STEPS.map((step, index) => (
             <li key={step.title} className="flex items-start gap-3">
               <span
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-[3px] border-[#1d1b2e] text-xl font-black"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-[3px] border-[#1d1b2e] text-2xl font-black"
                 style={{ background: [sky, sun, bubblegum, mint][index] }}
               >
                 {index + 1}
               </span>
               <div>
-                <div className="text-xl font-black">{step.title}</div>
-                <div className="text-lg font-bold leading-snug opacity-75">{step.body}</div>
+                <div className="text-3xl font-black">{step.title}</div>
+                <div className="mt-1 text-2xl font-bold leading-snug opacity-75">{step.body}</div>
               </div>
             </li>
           ))}
         </ol>
-        <div className="mt-auto rounded-2xl border-[3px] border-[#1d1b2e] px-4 py-3 text-lg font-bold" style={{ background: sun }}>
+        <div className="rounded-2xl border-[3px] border-[#1d1b2e] px-4 py-3 text-xl font-bold" style={{ background: sun }}>
           Score = meters driven, minus points for every crash you cause or are in, and for every time you hit the road edge.
         </div>
       </div>
@@ -310,16 +310,16 @@ export function LateralVelocityExplainer() {
       <div className="grid min-h-0 grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-5">
         <div className={`flex min-h-0 flex-col gap-4 overflow-auto p-6 ${panel}`}>
           <h2 className="text-3xl font-black">Two loops instead of one</h2>
-          <p className="text-xl font-bold leading-snug">
+          <p className="text-2xl font-bold leading-snug">
             Your PID no longer steers. It decides <b>how fast to slide toward the lane center</b>. A second controller, already in your
             Toolbox, steers to hold that sideways speed.
           </p>
-          <ul className="grid list-disc gap-2 pl-7 text-xl font-bold">
+          <ul className="grid list-disc gap-2 pl-8 text-2xl font-bold">
             <li>Capping the sideways speed makes every lane change smooth and predictable.</li>
             <li>The same code keeps you centered and changes lanes.</li>
             <li>Tune one simple gain: how quickly to slide back toward the center.</li>
           </ul>
-          <CodeBlock>
+          <CodeBlock size="text-xl">
             <Comment>{'// Outer loop: how fast to slide to the center, in m/s.'}</Comment>
             {'\n'}
             <Keyword>const</Keyword> lateralPid = createPidController({'{'}
@@ -376,8 +376,8 @@ function FlowArrow({ progress, label }: { progress: number; label: string }) {
 // ---------------------------------------------------------------------------
 // Code styling for the light slides
 
-function CodeBlock({ children }: { children: ReactNode }) {
-  return <pre className="overflow-auto whitespace-pre rounded-xl bg-[#1d1b2e] px-4 py-3 font-mono text-lg leading-relaxed text-white">{children}</pre>;
+function CodeBlock({ size = 'text-lg', children }: { size?: 'text-lg' | 'text-xl'; children: ReactNode }) {
+  return <pre className={`shrink-0 overflow-auto whitespace-pre rounded-xl bg-[#1d1b2e] px-4 py-3 font-mono ${size} leading-relaxed text-white`}>{children}</pre>;
 }
 
 function Comment({ children }: { children: ReactNode }) {

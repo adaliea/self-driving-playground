@@ -128,7 +128,7 @@ export function PidPlayground() {
         <Terms terms={sim.terms} />
       </div>
 
-      <div className={`flex min-h-0 flex-col gap-4 overflow-auto p-5 ${panel}`}>
+      <div className={`flex min-h-0 flex-col justify-between gap-4 overflow-auto p-5 ${panel}`}>
         <GainSlider label="P" name="kp" color={sky} max={10} step={0.1} value={gains.kp} onChange={(kp) => setGains({ ...gains, kp })}>
           push harder the further you are
         </GainSlider>

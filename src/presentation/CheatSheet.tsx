@@ -12,7 +12,7 @@ const QUESTIONS: Record<CheatSheetVariant, string> = {
 export function CheatSheet({ variant = 'distance' }: { variant?: CheatSheetVariant }) {
   const script = variant === 'steering' ? STEERING_SCRIPT : DISTANCE_SCRIPT;
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(0,0.85fr)_minmax(0,1.5fr)] gap-5">
+    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-5">
       <TuningRecipe variant={variant} question={QUESTIONS[variant]} />
       <div className="grid min-h-0 grid-rows-[minmax(0,1.25fr)_minmax(0,1fr)] gap-5">
         <Card title="Adding the PID">
@@ -54,7 +54,7 @@ const SYMPTOMS: { see: string; try: ReactNode }[] = [
 
 function TuningRecipe({ variant, question }: { variant: CheatSheetVariant; question: string }) {
   return (
-    <div className={`flex min-h-0 flex-col gap-4 overflow-auto p-5 ${panel}`}>
+    <div className={`flex min-h-0 flex-col justify-between gap-4 overflow-auto p-5 ${panel}`}>
       <h2 className="text-3xl font-black">Tune in this order</h2>
       {variant === 'steering' ? (
         <ol className="grid gap-3">
@@ -82,9 +82,9 @@ function TuningRecipe({ variant, question }: { variant: CheatSheetVariant; quest
         </ol>
       )}
       <div className="mt-1 border-t-[3px] border-[#1d1b2e] pt-4">
-        <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-x-4 gap-y-3 text-xl font-bold">
-          <div className="text-lg font-black opacity-60">If you see…</div>
-          <div className="text-lg font-black opacity-60">try…</div>
+        <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-x-4 gap-y-3 text-2xl font-bold">
+          <div className="text-xl font-black opacity-60">If you see…</div>
+          <div className="text-xl font-black opacity-60">try…</div>
           {SYMPTOMS.map((symptom) => (
             <div key={symptom.see} className="contents">
               <div>{symptom.see}</div>
@@ -94,10 +94,10 @@ function TuningRecipe({ variant, question }: { variant: CheatSheetVariant; quest
         </div>
       </div>
       <div className="rounded-2xl border-[3px] border-[#1d1b2e] px-4 py-3" style={{ background: sun }}>
-        <div className="text-xl font-black">🤔 Think about it</div>
-        <p className="mt-1 text-lg font-bold leading-snug">{question}</p>
+        <div className="text-2xl font-black">🤔 Think about it</div>
+        <p className="mt-1 text-xl font-bold leading-snug">{question}</p>
       </div>
-      <p className="mt-auto text-lg font-bold opacity-70">
+      <p className="text-xl font-bold opacity-70">
         Change one gain at a time, then press Reset so every try starts the same way.
       </p>
     </div>
@@ -108,12 +108,12 @@ function RecipeStep({ color, label, title, children }: { color: string; label: s
   return (
     <li className="flex items-start gap-3">
       <span
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-[3px] border-[#1d1b2e] text-2xl font-black"
+        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-[3px] border-[#1d1b2e] text-3xl font-black"
         style={{ background: color }}
       >
         {label}
       </span>
-      <div className="text-xl font-bold leading-snug">
+      <div className="text-2xl font-bold leading-snug">
         <span className="font-black">{title}</span> {children}
       </div>
     </li>

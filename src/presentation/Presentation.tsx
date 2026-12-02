@@ -637,34 +637,34 @@ const MISSION_STEPS = [
 function MissionSlide() {
   return (
     <>
-      <div className="absolute left-6 top-6 w-[44%]">
+      <div className="absolute bottom-6 left-6 top-6 flex w-[44%] flex-col">
         <div className={`px-6 py-5 ${panel}`}>
           <h1 className="text-5xl font-black leading-tight">You write the driver.</h1>
           <p className="mt-2 text-2xl font-bold opacity-75">
             One function, <Code>autopilot(input)</Code>, decides everything the car does.
           </p>
         </div>
-        <ol className="mt-5 grid gap-4">
+        <ol className="mt-5 grid min-h-0 flex-1 auto-rows-fr gap-4">
           {MISSION_STEPS.map((step, position) => (
-            <li key={step.title} className={`flex items-start gap-4 px-5 py-4 ${panel}`}>
+            <li key={step.title} className={`flex items-center gap-5 px-6 py-4 ${panel}`}>
               <span
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-[3px] border-[#1d1b2e] text-2xl font-black"
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-[3px] border-[#1d1b2e] text-3xl font-black"
                 style={{ background: step.color }}
               >
                 {position + 1}
               </span>
               <div>
-                <div className="text-2xl font-black">{step.title}</div>
-                <div className="text-xl font-bold leading-snug opacity-80">{step.body}</div>
+                <div className="text-3xl font-black">{step.title}</div>
+                <div className="mt-1 text-2xl font-bold leading-snug opacity-80">{step.body}</div>
               </div>
             </li>
           ))}
         </ol>
       </div>
 
-      <div className={`absolute bottom-6 right-6 h-[58%] w-[52%] overflow-hidden ${panel}`}>
+      <div className={`absolute bottom-6 right-6 top-[8.5rem] w-[52%] overflow-hidden ${panel}`}>
         <DemoRace scale={10} seed={21} />
-        <div className="absolute left-3 top-3 rounded-xl border-[3px] border-[#1d1b2e] px-3 py-1 text-lg font-black" style={{ background: sun }}>
+        <div className="absolute left-3 top-3 rounded-xl border-[3px] border-[#1d1b2e] px-3 py-1 text-xl font-black" style={{ background: sun }}>
           Where we're headed: five finished autopilots
         </div>
       </div>
