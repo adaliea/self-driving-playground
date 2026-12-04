@@ -13,11 +13,14 @@ const HostView = lazy(() => import('./multiplayer/HostView').then((module) => ({
 const PlayerView = lazy(() => import('./multiplayer/PlayerView').then((module) => ({ default: module.PlayerView })));
 const Presentation = lazy(() => import('./presentation/Presentation').then((module) => ({ default: module.Presentation })));
 
+/** The solo playground gets the free written hints; Claude hints need a race room's key. */
+const PLAYGROUND_ASSIST = { hints: true, ai: false };
+
 function Root() {
   const path = window.location.pathname.replace(/\/+$/, '');
   if (path === '/host') return <HostView />;
   if (path === '/presentation') return <Presentation />;
-  if (path === '/playground') return <App />;
+  if (path === '/playground') return <App assist={PLAYGROUND_ASSIST} />;
   // Everything else is the race: the site root is where participants join.
   const play = /^\/play\/([^/]+)$/.exec(path);
   return <PlayerView initialRoomCode={play ? normalizeRoomCode(play[1]) : undefined} />;

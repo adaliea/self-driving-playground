@@ -1,4 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AssistEngine } from './assist/detectors';
+import { assistSampleFromSimulation } from './assist/sample';
+import type { AssistDiagnostic } from './assist/types';
+import { useAssist, type AssistBridge } from './assist/useAssist';
 import type { RenderTelemetry } from './rendering';
 import { CanvasRenderer } from './rendering';
 import { DEFAULT_SETTINGS, DRIVER_LATENCY_STEPS, FIXED_TIMESTEP, Simulation } from './simulation';
@@ -37,6 +41,8 @@ const settingsStorageKey = (namespace: string) => `self-driving-playground:${nam
 const USER_CODE_SAVE_DEBOUNCE_MS = 500;
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
 const CUSTOM_CONTROLLER_ID = 'custom';
+/** Simulation seconds between samples for the stuck detectors. */
+const ASSIST_SAMPLE_INTERVAL = 0.25;
 
 interface InitialController {
   code: string;
@@ -78,6 +84,8 @@ interface AppProps {
   catchUp?: ControllerExample;
   /** Settings to apply once per `id` (remembered in this browser), such as turning an assist off. */
   settingsPush?: { id: string; settings: Partial<PlaygroundSettings> };
+  /** Notice when the player is stuck and offer hints in the editor. Off when omitted, e.g. in slides. */
+  assist?: AssistBridge;
 }
 
 const NO_LOCKED_HELPERS: readonly string[] = [];
@@ -92,6 +100,7 @@ function App({
   active = true,
   catchUp,
   settingsPush,
+  assist,
 }: AppProps = {}) {
   const [baseSettings] = useState<PlaygroundSettings>(() => ({ ...DEFAULT_SETTINGS, ...examples[0]?.recommendedSettings }));
   const [initialController] = useState(() => loadInitialController(examples, storageNamespace));
@@ -105,6 +114,10 @@ function App({
   const [runtimeError, setRuntimeError] = useState<string>();
   const [codeStatus, setCodeStatus] = useState('Starting code runner');
   const [compilerStatus, setCompilerStatus] = useState<CompilerStatus>({ stage: 'idle' });
+  const [typeErrors, setTypeErrors] = useState<AssistDiagnostic[]>([]);
+  const [assistEngine] = useState(() => new AssistEngine());
+  const assistEngineRef = useRef<AssistEngine | undefined>();
+  assistEngineRef.current = assist ? assistEngine : undefined;
 
   const simulationRef = useRef<Simulation>();
   if (!simulationRef.current) simulationRef.current = new Simulation(settings);
@@ -290,6 +303,7 @@ function App({
     let previous = performance.now();
     let accumulator = 0;
     let lastTelemetryUpdate = 0;
+    let lastAssistSample = Number.NEGATIVE_INFINITY;
 
     const startDriverRun = (input: AutopilotInput): Promise<DriverRun> => {
       const sandbox = sandboxRef.current;
@@ -341,6 +355,15 @@ function App({
           simulation.step(FIXED_TIMESTEP, run?.output, settingsSnapshot);
           accumulator -= FIXED_TIMESTEP;
           steps += 1;
+          const engine = assistEngineRef.current;
+          if (engine) {
+            // A reset sends simulation time back to 0.
+            if (simulation.currentTime < lastAssistSample) lastAssistSample = Number.NEGATIVE_INFINITY;
+            if (simulation.currentTime - lastAssistSample >= ASSIST_SAMPLE_INTERVAL) {
+              lastAssistSample = simulation.currentTime;
+              engine.pushSample(assistSampleFromSimulation(simulation, settingsSnapshot, userCommands(run?.output)));
+            }
+          }
         }
 
         if (steps >= 3) accumulator = 0;
@@ -451,6 +474,17 @@ function App({
     applyExample(example);
   }, [applyExample, catchUp, examples, selectedExampleId]);
 
+  const assistView = useAssist({
+    bridge: assist,
+    engine: assistEngine,
+    storageNamespace,
+    code,
+    compileErrors,
+    typeErrors,
+    runtimeError,
+    running,
+  });
+
   const pendingExample = [...examples, ...(catchUp ? [catchUp] : [])].find((example) => example.id === pendingExampleId);
   const toolboxSource = useMemo(() => visibleToolboxSource(lockedHelpers), [lockedHelpers]);
   const unlockedSnippets = useMemo(
@@ -498,6 +532,8 @@ function App({
               onCodeChange={updateCode}
               onLoadExample={loadExample}
               catchUp={catchUp && catchUp.code !== code ? { title: catchUp.title, onClick: () => loadExample(catchUp.id) } : undefined}
+              assist={assist ? assistView : undefined}
+              onTypeErrorsChange={assist ? setTypeErrors : undefined}
             />
           </Suspense>
         </div>
@@ -554,6 +590,13 @@ function formatError(error: unknown): string {
 }
 
 const IDLE_OUTPUT = { motor: 0, steering: 0 };
+
+/** The motor and steering the player's code asked for, as numbers. */
+function userCommands(output: unknown): { motor: number; steering: number } {
+  const record = typeof output === 'object' && output !== null ? (output as Record<string, unknown>) : {};
+  const number = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+  return { motor: number(record.motor), steering: number(record.steering) };
+}
 /** Runs cut short by a code reload; the next answer comes from the new code, so they are not worth reporting. */
 const RESTARTED_PATTERN = /^Autopilot code was restarted\.$/;
 

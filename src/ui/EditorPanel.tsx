@@ -1,6 +1,7 @@
 import Editor, { loader, type BeforeMount, type OnMount } from '@monaco-editor/react';
-import { FastForward, LockKeyhole, RotateCcw } from 'lucide-react';
+import { FastForward, Lightbulb, LockKeyhole, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { editor } from 'monaco-editor/esm/vs/editor/editor.api';
 import * as monacoEditor from 'monaco-editor/esm/vs/editor/editor.api';
 import 'monaco-editor/esm/vs/editor/editor.all.js';
@@ -9,6 +10,9 @@ import 'monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution.
 import 'monaco-editor/esm/vs/language/typescript/monaco.contribution.js';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import TypeScriptWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
+import { HintCard } from '../assist/HintCard';
+import type { AssistDiagnostic } from '../assist/types';
+import type { EditorAssistView } from '../assist/view';
 import type { CompileWarning, RuntimeInspectionStore } from '../sandbox';
 import type { ControllerExample } from '../toolbox';
 import { publicAutopilotDts } from '../types/publicDts';
@@ -312,6 +316,10 @@ interface EditorPanelProps {
   onLoadExample: (id: string) => void;
   /** Offers to replace the code with the presenter's latest checkpoint. */
   catchUp?: { title: string; onClick: () => void };
+  /** Help for someone who seems stuck: a glowing line, then a hint card next to it. Shown on Autopilot.ts only. */
+  assist?: EditorAssistView;
+  /** Reports the red underlines in Autopilot.ts whenever they change. */
+  onTypeErrorsChange?: (errors: AssistDiagnostic[]) => void;
 }
 
 export function EditorPanel({
@@ -328,6 +336,8 @@ export function EditorPanel({
   onCodeChange,
   onLoadExample,
   catchUp,
+  assist,
+  onTypeErrorsChange,
 }: EditorPanelProps) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const editorOpenerRef = useRef<monacoEditor.IDisposable | null>(null);
@@ -340,6 +350,14 @@ export function EditorPanel({
   const isApiActive = activeFile === 'api';
   const isReadOnly = activeFile !== 'autopilot';
   const hasSelectedExample = examples.some((example) => example.id === selectedExampleId);
+  const [mountedEditor, setMountedEditor] = useState<editor.IStandaloneCodeEditor | null>(null);
+  const assistRef = useRef(assist);
+  assistRef.current = assist;
+  const assistCardOpenKeyRef = useRef<monacoEditor.editor.IContextKey<boolean>>();
+  /** The glow or card to show, when Autopilot.ts is the file on screen. */
+  const assistTarget = activeFile === 'autopilot' && (assist?.mode === 'glow' || assist?.mode === 'card') ? assist : undefined;
+  const assistMode = assistTarget?.mode;
+  const assistLine = assistTarget?.line;
 
   const beforeMount: BeforeMount = (monaco) => {
     monaco.languages.typescript.typescriptDefaults.setCompilerOptions({
@@ -404,9 +422,23 @@ export function EditorPanel({
       },
     });
 
+    assistCardOpenKeyRef.current = editorInstance.createContextKey('assistCardOpen', false);
     runtimeHoverDisposablesRef.current = [
       new RuntimeValueWidget(monacoEditor, editorInstance, inspectionStore, autopilotModelUri),
+      // Esc closes the hint card ("Not now") unless something else in the editor wants Esc first.
+      editorInstance.addAction({
+        id: 'autopilot.assist.closeHint',
+        label: 'Close hint',
+        keybindings: [monacoEditor.KeyCode.Escape],
+        precondition:
+          'assistCardOpen && !suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !markersNavigationVisible && !renameInputVisible && !inSnippetMode',
+        run: () => {
+          const current = assistRef.current;
+          if (current?.mode === 'card') current.onClose();
+        },
+      }),
     ];
+    setMountedEditor(editorInstance);
   };
 
   useEffect(() => {
@@ -416,14 +448,23 @@ export function EditorPanel({
   // TypeScript's red underlines (e.g. a misspelled name) don't stop the code from running, so count
   // them for the status bar; otherwise "Code loaded" looks like everything is fine.
   const [typeErrorCount, setTypeErrorCount] = useState(0);
+  const onTypeErrorsChangeRef = useRef(onTypeErrorsChange);
+  onTypeErrorsChangeRef.current = onTypeErrorsChange;
   useEffect(() => {
     const uri = monacoEditor.Uri.parse(autopilotModelUri);
-    const count = () =>
-      setTypeErrorCount(
-        monacoEditor.editor
-          .getModelMarkers({ resource: uri })
-          .filter((marker) => marker.severity === monacoEditor.MarkerSeverity.Error).length,
-      );
+    let reported = '';
+    const count = () => {
+      const errors = monacoEditor.editor
+        .getModelMarkers({ resource: uri })
+        .filter((marker) => marker.severity === monacoEditor.MarkerSeverity.Error);
+      setTypeErrorCount(errors.length);
+      const diagnostics = errors.map((marker) => ({ line: marker.startLineNumber, message: marker.message }));
+      const key = JSON.stringify(diagnostics);
+      if (key !== reported) {
+        reported = key;
+        onTypeErrorsChangeRef.current?.(diagnostics);
+      }
+    };
     count();
     const subscription = monacoEditor.editor.onDidChangeMarkers((uris) => {
       if (uris.some((changed) => changed.toString() === uri.toString())) count();
@@ -454,6 +495,132 @@ export function EditorPanel({
         }),
     );
   }, [compileWarnings]);
+
+  // The stuck line glows, with a lightbulb in the gutter.
+  useEffect(() => {
+    if (!mountedEditor || !assistMode || assistLine === undefined) return undefined;
+    const model = mountedEditor.getModel();
+    if (!model || editorFileForUri(model.uri) !== 'autopilot') return undefined;
+    const line = clampLine(model, assistLine);
+    const collection = mountedEditor.createDecorationsCollection([
+      {
+        range: new monacoEditor.Range(line, 1, line, 1),
+        options: {
+          isWholeLine: true,
+          className: 'assist-line-glow',
+          linesDecorationsClassName: 'assist-line-bulb',
+          stickiness: monacoEditor.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+          hoverMessage: assistMode === 'glow' ? { value: '**Stuck?** Click the lightbulb next to the line number for a hint.' } : undefined,
+        },
+      },
+    ]);
+    return () => collection.clear();
+  }, [mountedEditor, assistMode, assistLine, activeFile]);
+
+  // Clicking the lightbulb (or the line number next to it) opens the card.
+  useEffect(() => {
+    if (!mountedEditor) return undefined;
+    const subscription = mountedEditor.onMouseDown((event) => {
+      const current = assistRef.current;
+      if (current?.mode !== 'glow') return;
+      const { type, position } = event.target;
+      if (type !== monacoEditor.editor.MouseTargetType.GUTTER_LINE_DECORATIONS && type !== monacoEditor.editor.MouseTargetType.GUTTER_LINE_NUMBERS) return;
+      const model = mountedEditor.getModel();
+      if (!model || editorFileForUri(model.uri) !== 'autopilot' || position?.lineNumber !== clampLine(model, current.line)) return;
+      current.onOpen();
+    });
+    return () => subscription.dispose();
+  }, [mountedEditor]);
+
+  useEffect(() => {
+    assistCardOpenKeyRef.current?.set(assistMode === 'card');
+  }, [assistMode, mountedEditor]);
+
+  // The card sits under (or above) the line as a content widget; React renders into its node through a portal.
+  const [assistCardNode] = useState(() => {
+    const node = document.createElement('div');
+    node.className = 'assist-card-widget';
+    // Let the card body scroll on its own instead of scrolling the editor behind it.
+    node.addEventListener('wheel', (event) => {
+      const body = (event.target as HTMLElement | null)?.closest('.assist-card-body');
+      if (body && body.scrollHeight > body.clientHeight) event.stopPropagation();
+    });
+    return node;
+  });
+  useEffect(() => {
+    if (!mountedEditor || assistMode !== 'card' || assistLine === undefined) return undefined;
+    const model = mountedEditor.getModel();
+    if (!model || editorFileForUri(model.uri) !== 'autopilot') return undefined;
+    const line = clampLine(model, assistLine);
+    // Kept inside the editor, at most about half its height, so it always fits above or below the line.
+    const fitToEditor = () => {
+      const layout = mountedEditor.getLayoutInfo();
+      const lineHeight = mountedEditor.getOption(monacoEditor.editor.EditorOption.lineHeight);
+      assistCardNode.style.setProperty('--assist-card-max-height', `${Math.max(150, Math.min(380, layout.height / 2 - lineHeight - 8))}px`);
+      assistCardNode.style.setProperty('--assist-card-max-width', `${Math.max(240, layout.contentWidth - layout.verticalScrollbarWidth - 16)}px`);
+    };
+    fitToEditor();
+    const layoutSubscription = mountedEditor.onDidLayoutChange(fitToEditor);
+    const widget: editor.IContentWidget = {
+      getId: () => 'autopilot.assistCard',
+      getDomNode: () => assistCardNode,
+      getPosition: () => ({
+        position: { lineNumber: line, column: 1 },
+        preference: [monacoEditor.editor.ContentWidgetPositionPreference.BELOW, monacoEditor.editor.ContentWidgetPositionPreference.ABOVE],
+      }),
+    };
+    mountedEditor.addContentWidget(widget);
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => mountedEditor.layoutContentWidget(widget));
+    observer?.observe(assistCardNode);
+    return () => {
+      layoutSubscription.dispose();
+      observer?.disconnect();
+      mountedEditor.removeContentWidget(widget);
+    };
+  }, [mountedEditor, assistMode, assistLine, activeFile, assistCardNode]);
+
+  // When the line is scrolled out of view, a chip in the top-right corner points to it. It never scrolls by itself.
+  const [assistChipNode] = useState(() => {
+    const node = document.createElement('div');
+    node.className = 'assist-chip-widget';
+    return node;
+  });
+  const [assistLineHidden, setAssistLineHidden] = useState(false);
+  useEffect(() => {
+    if (!mountedEditor || !assistMode || assistLine === undefined) {
+      setAssistLineHidden(false);
+      return undefined;
+    }
+    const model = mountedEditor.getModel();
+    if (!model || editorFileForUri(model.uri) !== 'autopilot') return undefined;
+    const widget: editor.IOverlayWidget = {
+      getId: () => 'autopilot.assistChip',
+      getDomNode: () => assistChipNode,
+      getPosition: () => ({ preference: monacoEditor.editor.OverlayWidgetPositionPreference.TOP_RIGHT_CORNER }),
+    };
+    mountedEditor.addOverlayWidget(widget);
+    const update = () => {
+      const currentModel = mountedEditor.getModel();
+      if (!currentModel) return;
+      const line = clampLine(currentModel, assistLine);
+      setAssistLineHidden(!mountedEditor.getVisibleRanges().some((range) => line >= range.startLineNumber && line <= range.endLineNumber));
+    };
+    update();
+    const subscriptions = [mountedEditor.onDidScrollChange(update), mountedEditor.onDidLayoutChange(update), mountedEditor.onDidChangeModelContent(update)];
+    return () => {
+      for (const subscription of subscriptions) subscription.dispose();
+      mountedEditor.removeOverlayWidget(widget);
+      setAssistLineHidden(false);
+    };
+  }, [mountedEditor, assistMode, assistLine, activeFile, assistChipNode]);
+
+  const revealAssistLine = () => {
+    const current = assistRef.current;
+    const model = mountedEditor?.getModel();
+    if (!mountedEditor || !model || (current?.mode !== 'glow' && current?.mode !== 'card')) return;
+    mountedEditor.revealLineInCenter(clampLine(model, current.line));
+    if (current.mode === 'glow') current.onOpen();
+  };
 
   const getCursorLine = useCallback(() => {
     const currentEditor = editorRef.current;
@@ -615,9 +782,33 @@ export function EditorPanel({
             automaticLayout: true,
             bracketPairColorization: { enabled: true },
             hover: { delay: 150 },
+            // Room for the hint lightbulb next to the line numbers. Fixed per editor so text doesn't shift when it appears.
+            lineDecorationsWidth: assist ? 18 : 10,
           }}
         />
       </div>
+
+      {assistTarget?.mode === 'card'
+        ? createPortal(
+            <HintCard
+              card={assistTarget.card}
+              onNext={assistTarget.onNext}
+              onPrevious={assistTarget.onPrevious}
+              onClose={assistTarget.onClose}
+              onDisable={assistTarget.onDisable}
+            />,
+            assistCardNode,
+          )
+        : null}
+      {assistTarget && assistLineHidden
+        ? createPortal(
+            <button type="button" className="assist-chip" onClick={revealAssistLine}>
+              <Lightbulb size={12} aria-hidden="true" />
+              Hint for line {assistTarget.line}
+            </button>,
+            assistChipNode,
+          )
+        : null}
 
       <div className="flex h-7 items-center gap-2 border-t border-border px-4 text-xs text-muted-foreground">
         {isToolboxActive ? (
@@ -645,11 +836,26 @@ export function EditorPanel({
                 {compileWarnings.length} warning{compileWarnings.length === 1 ? '' : 's'}: hover the yellow underline
               </span>
             ) : null}
+            {assist?.mode === 'off' ? (
+              <button
+                type="button"
+                onClick={assist.onEnable}
+                className="ml-auto inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                title="Turn editor hints back on"
+              >
+                <Lightbulb size={11} aria-hidden="true" />
+                Hints off · Turn on
+              </button>
+            ) : null}
           </>
         )}
       </div>
     </section>
   );
+}
+
+function clampLine(model: editor.ITextModel, line: number): number {
+  return Math.min(Math.max(1, Math.round(line)), model.getLineCount());
 }
 
 /** True when `source` already declares the variable that `block` declares. */

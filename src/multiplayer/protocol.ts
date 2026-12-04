@@ -1,3 +1,13 @@
+import {
+  ASSIST_SIGNAL_IDS,
+  MAX_AI_BUDGET_USD,
+  type AiHint,
+  type AiHintRequest,
+  type AssistAdminState,
+  type AssistPlayerConfig,
+  type AssistSignalId,
+} from '../assist/types';
+
 // Wire protocol shared by the room Durable Object, the host (presenter) view, and player clients.
 // The host is authoritative: it runs every submitted driver and computes scores. The room server
 // relays code to hosts and results back to players. Before relaying, it test-drives each submission
@@ -126,7 +136,13 @@ export interface ValidationReport {
 }
 
 // ---- Player -> server ----
-export type PlayerToServerMessage = { type: 'submit'; source: string } | { type: 'ping' };
+export type PlayerToServerMessage =
+  | { type: 'submit'; source: string }
+  /** The problems this player is currently stuck on, for the presenter's stuck board. Ids only, never code. */
+  | { type: 'assist-status'; signals: AssistSignalId[] }
+  /** Asks Claude for a hint about this player's own code. Answered with assist-hint or assist-hint-unavailable. */
+  | { type: 'assist-request'; requestId: string; request: AiHintRequest }
+  | { type: 'ping' };
 
 // ---- Host -> server ----
 export type HostToServerMessage =
@@ -134,6 +150,10 @@ export type HostToServerMessage =
   | { type: 'leaderboard'; entries: LeaderboardEntry[] }
   | ({ type: 'driver-status' } & DriverStatusUpdate)
   | { type: 'presentation'; state: PresentationState }
+  /** Changes the room's hint settings. Omitted fields stay as they are. */
+  | { type: 'assist-settings'; hintsEnabled?: boolean; aiEnabled?: boolean; budgetUsd?: number; perPlayerLimit?: number }
+  /** Sets the room's Anthropic API key, or removes it with null. The key is never sent back. */
+  | { type: 'assist-key'; key: string | null }
   | { type: 'ping' };
 
 // ---- Server -> player ----
@@ -158,6 +178,9 @@ export type ServerToPlayerMessage =
   | { type: 'leaderboard'; entries: LeaderboardEntry[] }
   | ({ type: 'driver-status' } & DriverStatusUpdate)
   | { type: 'presentation'; state: PresentationState }
+  | { type: 'assist-config'; config: AssistPlayerConfig }
+  | { type: 'assist-hint'; requestId: string; hint: AiHint }
+  | { type: 'assist-hint-unavailable'; requestId: string; message: string }
   | { type: 'error'; message: string }
   | { type: 'pong' };
 
@@ -175,6 +198,8 @@ export type ServerToHostMessage =
   | { type: 'submission'; playerId: string; version: number; submittedAt: number; source: string }
   /** Sent when any host connection changes the presentation state, so every host view stays in sync. */
   | { type: 'presentation'; state: PresentationState }
+  /** Hint settings, Claude spend, and the stuck board. Sent on connect and whenever any of it changes. */
+  | { type: 'assist-admin'; state: AssistAdminState }
   | { type: 'error'; message: string }
   | { type: 'pong' };
 
@@ -225,7 +250,43 @@ export function parsePlayerMessage(value: unknown): PlayerToServerMessage | unde
   if (!isRecord(value)) return undefined;
   if (value.type === 'ping') return { type: 'ping' };
   if (value.type === 'submit' && typeof value.source === 'string') return { type: 'submit', source: value.source };
+  if (value.type === 'assist-status' && Array.isArray(value.signals)) {
+    return { type: 'assist-status', signals: [...new Set(value.signals.filter(isAssistSignalId))] };
+  }
+  if (value.type === 'assist-request' && typeof value.requestId === 'string' && /^[\w-]{1,40}$/.test(value.requestId)) {
+    const request = parseAiHintRequest(value.request);
+    return request ? { type: 'assist-request', requestId: value.requestId, request } : undefined;
+  }
   return undefined;
+}
+
+const MAX_HINT_TEXT = 2000;
+
+function parseAiHintRequest(value: unknown): AiHintRequest | undefined {
+  if (!isRecord(value) || !isAssistSignalId(value.signal) || typeof value.source !== 'string') return undefined;
+  const facts: AiHintRequest['facts'] = {};
+  if (isRecord(value.facts)) {
+    for (const [key, fact] of Object.entries(value.facts).slice(0, 16)) {
+      if (!/^[A-Za-z][\w]{0,30}$/.test(key)) continue;
+      if (typeof fact === 'string') facts[key] = fact.slice(0, 600);
+      else if (isFiniteNumber(fact) || typeof fact === 'boolean') facts[key] = fact;
+    }
+  }
+  return {
+    signal: value.signal,
+    evidence: typeof value.evidence === 'string' ? value.evidence.slice(0, 300) : '',
+    facts,
+    source: value.source,
+    seenHints: Array.isArray(value.seenHints)
+      ? value.seenHints.filter((title): title is string => typeof title === 'string').slice(0, 8).map((title) => title.slice(0, 120))
+      : [],
+    telemetry: typeof value.telemetry === 'string' ? value.telemetry.slice(0, MAX_HINT_TEXT) : '',
+    checkpointId: isSlug(value.checkpointId) ? value.checkpointId : undefined,
+  };
+}
+
+function isAssistSignalId(value: unknown): value is AssistSignalId {
+  return typeof value === 'string' && (ASSIST_SIGNAL_IDS as readonly string[]).includes(value);
 }
 
 export function parseHostMessage(value: unknown): HostToServerMessage | undefined {
@@ -263,6 +324,17 @@ export function parseHostMessage(value: unknown): HostToServerMessage | undefine
         message: typeof value.message === 'string' ? value.message.slice(0, 2000) : undefined,
       };
     }
+    case 'assist-settings':
+      return {
+        type: 'assist-settings',
+        hintsEnabled: typeof value.hintsEnabled === 'boolean' ? value.hintsEnabled : undefined,
+        aiEnabled: typeof value.aiEnabled === 'boolean' ? value.aiEnabled : undefined,
+        budgetUsd: isFiniteNumber(value.budgetUsd) ? Math.max(0, Math.min(MAX_AI_BUDGET_USD, value.budgetUsd)) : undefined,
+        perPlayerLimit: isFiniteNumber(value.perPlayerLimit) ? Math.max(0, Math.min(50, Math.round(value.perPlayerLimit))) : undefined,
+      };
+    case 'assist-key':
+      if (value.key === null) return { type: 'assist-key', key: null };
+      return typeof value.key === 'string' && value.key.length <= 300 ? { type: 'assist-key', key: value.key.trim() } : undefined;
     default:
       return undefined;
   }
