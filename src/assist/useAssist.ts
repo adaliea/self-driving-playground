@@ -9,6 +9,7 @@ import {
   type AssistDiagnostic,
   type AssistObservation,
   type AssistSignalId,
+  type AssistTalk,
 } from './types';
 import type { EditorAssistView, HintCardModel } from './view';
 
@@ -25,7 +26,8 @@ export interface AssistBridge {
   /** Called with the problems this player is stuck on whenever the set changes. */
   reportStuck?: (signals: AssistSignalId[]) => void;
   rejection?: AssistObservation['rejection'];
-  checkpointId?: string;
+  /** Where the room's talk is up to. Undefined in the solo playground, which follows no talk. */
+  talk?: AssistTalk;
   /** Problems to leave alone for now, e.g. crashes while the talk is still showing why bang-bang crashes. */
   quietSignals?: readonly AssistSignalId[];
 }
@@ -82,7 +84,7 @@ export function useAssist({ bridge, engine, storageNamespace, code, compileError
         source: currentCode,
         seenHints: current.steps.slice(0, current.step + 1).map((step) => step.title),
         telemetry: engine.summary(),
-        checkpointId: currentBridge.checkpointId,
+        checkpointId: currentBridge.talk?.checkpointId,
       })
       .then(
         (hint) => {
@@ -129,7 +131,7 @@ export function useAssist({ bridge, engine, storageNamespace, code, compileError
         lastActivityAt: lastActivityRef.current,
         visible: document.visibilityState === 'visible',
         aiAvailable: Boolean(inputs.bridge?.ai && inputs.bridge.requestAiHint),
-        hintsFor: (signal) => writtenHints(signal, inputs.code),
+        hintsFor: (signal) => writtenHints(signal, inputs.code, inputs.bridge?.talk),
       });
 
       const report = result.stuck.join(',');

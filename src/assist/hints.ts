@@ -1,13 +1,17 @@
-import type { ActiveSignal, HintStep } from './types';
+import { checkpointTitle, helperUnlocked, roomReached, talkReached } from './talk';
+import type { ActiveSignal, AssistTalk, HintStep } from './types';
 
 /**
  * The written hints for a problem: 2–4 steps from a gentle nudge to a small snippet. Free to show,
  * so this is the help most stuck people see. Steps never hand over a whole solution.
  *
+ * In a room, `talk` says where the presenter is: hints stick to what the talk has covered, never
+ * suggest a locked helper, and offer "Catch up to presenter" to anyone behind on the part that's failing.
+ *
  * Markdown is the HintStep subset. In these template strings, KaTeX backslashes are doubled (`\\frac`).
  */
-export function writtenHints(signal: ActiveSignal, code: string): HintStep[] {
-  const context: HintContext = { signal, code, line: signal.line, facts: signal.facts };
+export function writtenHints(signal: ActiveSignal, code: string, talk?: AssistTalk): HintStep[] {
+  const context: HintContext = { signal, code, line: signal.line, facts: signal.facts, talk };
   switch (signal.id) {
     case 'compile-error':
       return compileErrorHints(context);
@@ -33,19 +37,30 @@ interface HintContext {
   code: string;
   line: number;
   facts: ActiveSignal['facts'];
+  talk?: AssistTalk;
 }
 
 /** Toolbox helpers the presenter may still have locked, by the name people type. */
-const TOOLBOX_HELPERS: Record<string, string> = {
-  createPidController: 'PID Controller Object',
-  closestVehicleAhead: 'Vehicle Filtering',
-  analyzeLane: 'Lane Reading',
-  speedFeedforward: 'Speed Feedforward',
-  steeringFeedforward: 'Steering Feedforward',
-  lateralVelocitySteering: 'Lateral Velocity Steering',
-  adaptiveCruiseTargetSpeed: 'Adaptive Cruise Snippet',
-  createLaneChooser: 'Fastest Lane Selection',
+const TOOLBOX_HELPERS: Record<string, { id: string; title: string }> = {
+  createPidController: { id: 'pid-controller', title: 'PID Controller Object' },
+  closestVehicleAhead: { id: 'vehicle-filtering', title: 'Vehicle Filtering' },
+  analyzeLane: { id: 'analyze-lane', title: 'Lane Reading' },
+  speedFeedforward: { id: 'speed-feedforward', title: 'Speed Feedforward' },
+  steeringFeedforward: { id: 'steering-feedforward', title: 'Steering Feedforward' },
+  lateralVelocitySteering: { id: 'lateral-velocity', title: 'Lateral Velocity Steering' },
+  adaptiveCruiseTargetSpeed: { id: 'adaptive-cruise', title: 'Adaptive Cruise Snippet' },
+  createLaneChooser: { id: 'fastest-lane', title: 'Fastest Lane Selection' },
 };
+
+/** A last step for someone whose code is behind the room on the part that's failing. */
+function catchUpStep(context: HintContext, missing: string): HintStep | undefined {
+  const title = checkpointTitle(context.talk);
+  if (!title) return undefined;
+  return {
+    title: 'Or catch up',
+    markdown: `The presenter’s latest checkpoint is **${title}**, and your code doesn’t have ${missing} yet. **Catch up to presenter** in the editor bar loads the presenter’s version. It replaces your code, so copy anything you want to keep first.`,
+  };
+}
 
 const GRAPH_TIP =
   'Tip: `graph(name, value, unit)` plots any number under the simulator, so you can watch what your code sees.';
@@ -124,10 +139,13 @@ function messageHints(error: string, context: HintContext): HintStep[] | undefin
     const name = notFound[1] ?? notFound[2];
     const helper = TOOLBOX_HELPERS[name];
     if (helper) {
+      const locked = context.talk && !helperUnlocked(context.talk, helper.id);
       return [
         {
           title: `\`${name}\` isn’t available yet`,
-          markdown: `\`${name}\` comes from the Toolbox (**${helper}**). If it isn’t in the Toolbox menu, the presenter hasn’t unlocked it yet: it appears when the talk gets there.`,
+          markdown: locked
+            ? `\`${name}\` comes from the Toolbox (**${helper.title}**), which the presenter hasn’t unlocked yet. It appears when the talk gets there.`
+            : `\`${name}\` comes from the Toolbox (**${helper.title}**). If it isn’t in the Toolbox menu, the presenter hasn’t unlocked it yet: it appears when the talk gets there.`,
         },
         {
           title: 'Use what’s unlocked',
@@ -318,6 +336,14 @@ function crashingHints(context: HintContext): HintStep[] {
         : `Look at line ${context.line}. If the gap shrinks a lot before the PID reacts, raise **kp**. If it brakes late and hard, raise **kd**: D reacts to how fast the gap is closing. A target gap that grows with speed helps too.`,
       snippet: pidCannotBrake ? undefined : 'const targetDistance = 7 + 1.0 * input.ego.speed; // about one second behind',
     });
+  } else if (roomReached(context.talk, 'checkpoint-pid') && helperUnlocked(context.talk, 'pid-controller')) {
+    // The room has moved past bang-bang, so a brake rule would only point back to where the talk was.
+    steps.push({
+      title: 'Let a PID set the motor',
+      markdown: `The room is swapping bang-bang for a PID on the gap to the car ahead. On line ${context.line}, delete \`let motor = 0.5;\` and the if-blocks after it, type \`let motor = \`, then **Toolbox → PID Controller Object → Insert usage**. It feeds the PID how far the gap is from the distance you want, and brakes as well as accelerates.`,
+    });
+    const behind = catchUpStep(context, 'a distance PID');
+    if (behind) steps.push(behind);
   } else {
     steps.push({
       title: 'Add a brake',
@@ -344,20 +370,35 @@ function laneWeaveHints(context: HintContext): HintStep[] {
   const kd = lanePid ? numberAssignment(lanePid, /\bkd\s*:\s*(-?[\d.]+)/) : undefined;
   const kp = lanePid ? numberAssignment(lanePid, /\bkp\s*:\s*(-?[\d.]+)/) : undefined;
   const fixedGain = /centerOffset\s*\*\s*[\d.]+/.test(context.code);
+  // Declaring lanePid isn't enough: the steering line has to call it.
+  const steersWithPid = /\w+\.update\(\s*lane\.centerOffset/.test(context.code);
+  // Someone who turned "Steer for me" off before the talk reaches steering shouldn't get the steering PID yet.
+  const aheadOfTalk = !talkReached(context.talk, 'checkpoint-steering-pid') || !helperUnlocked(context.talk, 'pid-controller');
 
   const steps: HintStep[] = [
     {
       title: 'Your car weaves',
       markdown: `It swings ±${fixed(amplitude, 1)} m across the lane${period ? `, about once every ${fixed(period, 1)} s` : ''}. Each correction overshoots the center. Why does it keep going past?`,
     },
-    {
-      title: 'P alone overshoots',
-      markdown:
-        'Steering in proportion to the offset still points you across the center as you reach it. **D** looks at how fast the offset changes and eases off before you get there:\n\n$$u = k_p\\,e + k_d\\,\\frac{de}{dt}, \\qquad \\frac{de}{dt} \\approx \\frac{e - e_{prev}}{\\Delta t}$$',
-    },
+    aheadOfTalk && !steersWithPid
+      ? {
+          title: 'Why it overshoots',
+          markdown:
+            'A fixed multiplier keeps steering toward the center until the car is already there, and the car takes a moment to respond, so it sails past and has to come back. The bigger the multiplier, the harder it swings.',
+        }
+      : {
+          title: 'P alone overshoots',
+          markdown:
+            'Steering in proportion to the offset still points you across the center as you reach it. **D** looks at how fast the offset changes and eases off before you get there:\n\n$$u = k_p\\,e + k_d\\,\\frac{de}{dt}, \\qquad \\frac{de}{dt} \\approx \\frac{e - e_{prev}}{\\Delta t}$$',
+        },
   ];
 
-  if (!lanePid && fixedGain) {
+  if (!steersWithPid && fixedGain && aheadOfTalk) {
+    steps.push({
+      title: 'Ease off for now',
+      markdown: `The talk gets to steering later. Until then, turn **Steer for me** back on in Settings, or lower the multiplier on line ${context.line} (say from 0.3 to 0.15): the car swings less, though it takes longer to come back.`,
+    });
+  } else if (!steersWithPid && fixedGain) {
     steps.push({
       title: 'Give steering a PID',
       markdown: `Line ${context.line} steers with a fixed multiplier. Select \`lane.centerOffset * 0.3\`, then **Toolbox → PID Controller Object → Insert usage**. It starts out identical, so then tune: add **kd** first to stop the weaving, then raise **kp**.`,
@@ -380,11 +421,24 @@ function laneWeaveHints(context: HintContext): HintStep[] {
     });
   }
 
-  steps.push({
-    title: 'Watch it settle',
-    markdown: `Graph the offset and press Start. Calm steering shows as swings that shrink fast. ${GRAPH_TIP}`,
-    snippet: "graph('lane offset', lane.centerOffset, 'm');",
-  });
+  // A PID graphs itself in the Telemetry panel, as the cheat sheet slide shows; a fixed multiplier needs graph().
+  steps.push(
+    steersWithPid
+      ? {
+          title: 'Watch it settle',
+          markdown:
+            'Your steering PID shows up under **Telemetry**, by its name, while the car runs. Open **History** to graph the error and each term. Calm steering shows as swings that shrink fast.',
+        }
+      : {
+          title: 'Watch it settle',
+          markdown: `Graph the offset and press Start. Calm steering shows as swings that shrink fast. ${GRAPH_TIP}`,
+          snippet: "graph('lane offset', lane.centerOffset, 'm');",
+        },
+  );
+  if (!steersWithPid && !aheadOfTalk && roomReached(context.talk, 'checkpoint-tuned-steering')) {
+    const behind = catchUpStep(context, 'a steering PID');
+    if (behind) steps.push(behind);
+  }
   return steps;
 }
 
@@ -420,21 +474,53 @@ function leavingRoadHints(context: HintContext): HintStep[] {
           ? `Your car hit the road edge ${edgeHits} times. It drifts out faster than the steering pulls it back.`
           : `Your car keeps drifting ${side} of its lane and stays there. The steering isn’t pulling it back hard enough.`,
     },
+    ...curveSteps(context, hasFeedforward),
+  ];
+  if (!hasFeedforward && roomReached(context.talk, 'checkpoint-race-ready')) {
+    const behind = catchUpStep(context, 'steering feedforward');
+    if (behind) steps.push(behind);
+  }
+  return steps;
+}
+
+/** What to do about drifting out in curves, using only what the talk has covered. */
+function curveSteps(context: HintContext, hasFeedforward: boolean): HintStep[] {
+  if (hasFeedforward) {
+    return [
+      {
+        title: 'Curves need a head start',
+        markdown: 'Feedforward handles the road’s curve; feedback has to fix what’s left. If the car still runs wide, **kp** on your lane PID may be too low.',
+      },
+      { title: 'More P', markdown: `Raise **kp** on line ${context.line} until the car returns to the center quickly, then add **kd** if it starts to weave.` },
+    ];
+  }
+  const feedforwardTaught = talkReached(context.talk, 'checkpoint-tuned-steering') && helperUnlocked(context.talk, 'steering-feedforward');
+  if (feedforwardTaught) {
+    return [
+      {
+        title: 'Curves need a head start',
+        markdown:
+          'Feedback only reacts once you’re already off center, so in curves the car runs wide before it reacts. **Feedforward** steers with the curve you can see coming, and the PID only fixes the drift.',
+      },
+      {
+        title: 'Add steering feedforward',
+        markdown: `On line ${context.line}, click just before the \`;\` after your steering, type \`+\`, then **Toolbox → Steering Feedforward → Insert usage**.`,
+        snippet: '+ steeringFeedforward(lane.curvature, input.ego.speed)',
+      },
+    ];
+  }
+  // The talk hasn't reached feedforward yet, so stick to the gain they already have.
+  return [
     {
-      title: 'Curves need a head start',
-      markdown: hasFeedforward
-        ? 'Feedforward handles the road’s curve; feedback has to fix what’s left. If the car still runs wide, **kp** on your lane PID may be too low.'
-        : 'Feedback only reacts once you’re already off center, so in curves the car runs wide before it reacts. **Feedforward** steers with the curve you can see coming, and the PID only fixes the drift.',
+      title: 'Feedback reacts late',
+      markdown:
+        'Your steering only reacts once the car is already off center, so in curves it runs wide before it pulls back. More gain reacts sooner; too much and the car starts to weave.',
     },
     {
-      title: hasFeedforward ? 'More P' : 'Add steering feedforward',
-      markdown: hasFeedforward
-        ? `Raise **kp** on line ${context.line} until the car returns to the center quickly, then add **kd** if it starts to weave.`
-        : `On line ${context.line}, click just before the \`;\` after your steering, type \`+\`, then **Toolbox → Steering Feedforward → Insert usage** (once the presenter unlocks it). Or, for now, raise your steering gain a little.`,
-      snippet: hasFeedforward ? undefined : '+ steeringFeedforward(lane.curvature, input.ego.speed)',
+      title: 'A little more gain',
+      markdown: `Raise your steering gain a little on line ${context.line} (the multiplier, or **kp** if you steer with a PID) and watch the curves. The talk covers a better fix for curves later.`,
     },
   ];
-  return steps;
 }
 
 // ---------------------------------------------------------------------------

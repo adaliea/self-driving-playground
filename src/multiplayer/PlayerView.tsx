@@ -330,11 +330,11 @@ function PlayerRoom({ session, onLeave }: { session: PlayerSession; onLeave: () 
       requestAiHint,
       reportStuck,
       rejection: state.rejection,
-      checkpointId: state.presentation.checkpointId,
+      talk: { checkpointId: state.presentation.checkpointId, lockedHelpers: state.presentation.lockedHelpers },
       // The starter crashes on purpose: that's the bang-bang slide's point. Crash hints start once the talk moves on.
       quietSignals: state.presentation.checkpointId ? NO_QUIET_SIGNALS : EARLY_TALK_QUIET_SIGNALS,
     }),
-    [state.assist.hints, state.assist.ai, state.rejection, state.presentation.checkpointId, requestAiHint, reportStuck],
+    [state.assist.hints, state.assist.ai, state.rejection, state.presentation.checkpointId, state.presentation.lockedHelpers, requestAiHint, reportStuck],
   );
 
   const submit = useCallback((source: string) => {
