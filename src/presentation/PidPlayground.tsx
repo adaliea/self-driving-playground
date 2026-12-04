@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { DeckButton, Toggle } from './controls';
 import { bubblegum, cherry, ink, mint, panel, sky, sun } from './theme';
 
@@ -17,11 +17,34 @@ interface Gains {
   kd: number;
 }
 
+interface TermValues {
+  p: number;
+  i: number;
+  d: number;
+  output: number;
+}
+
+type TermKey = keyof TermValues;
+
+/** The controller's terms, in the order and colors the bars and the chart show them. */
+const TERMS: { key: TermKey; label: string; color: string }[] = [
+  { key: 'p', label: 'P', color: sky },
+  { key: 'i', label: 'I', color: sun },
+  { key: 'd', label: 'D', color: bubblegum },
+  { key: 'output', label: 'Push', color: mint },
+];
+
 interface Sample {
   time: number;
   setpoint: number;
   position: number;
+  terms: TermValues;
+  /** Total distance the flag has moved since the restart, so the flag line's dashes can scroll with it. */
+  setpointTravel: number;
 }
+
+/** Dash and gap of the flag line, in screen pixels. */
+const SETPOINT_DASH = [10, 8];
 
 const PRESETS: { label: string; gains: Gains }[] = [
   { label: 'P only', gains: { kp: 2, ki: 0, kd: 0 } },
@@ -39,6 +62,7 @@ export function PidPlayground() {
   const [wind, setWind] = useState(false);
   const [noise, setNoise] = useState(false);
   const [autoStep, setAutoStep] = useState(true);
+  const [graphed, setGraphed] = useState<Record<TermKey, boolean>>({ p: false, i: false, d: false, output: false });
   const [, setFrame] = useState(0);
   const settingsRef = useRef({ gains, wind, noise, autoStep });
   settingsRef.current = { gains, wind, noise, autoStep };
@@ -52,7 +76,7 @@ export function PidPlayground() {
     integral: 0,
     previousError: undefined as number | undefined,
     derivative: 0,
-    terms: { p: 0, i: 0, d: 0, output: 0 },
+    terms: { p: 0, i: 0, d: 0, output: 0 } as TermValues,
     history: [] as Sample[],
   });
 
@@ -105,7 +129,9 @@ export function PidPlayground() {
         sim.velocity += (3 * output - 1.2 * sim.velocity + (windOn ? WIND_PUSH : 0)) * DT;
         sim.position += sim.velocity * DT;
       }
-      sim.history.push({ time: sim.time, setpoint: sim.setpoint, position: sim.position });
+      const previousSample = sim.history[sim.history.length - 1];
+      const setpointTravel = previousSample ? previousSample.setpointTravel + Math.abs(sim.setpoint - previousSample.setpoint) : 0;
+      sim.history.push({ time: sim.time, setpoint: sim.setpoint, position: sim.position, setpointTravel, terms: sim.terms });
       while (sim.history.length > 0 && sim.history[0].time < sim.time - HISTORY_SECONDS) sim.history.shift();
       setFrame((value) => value + 1);
       frame = requestAnimationFrame(loop);
@@ -124,8 +150,8 @@ export function PidPlayground() {
     <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_22rem] gap-5">
       <div className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-4">
         <Track position={sim.position} setpoint={sim.setpoint} velocity={sim.velocity} wind={wind} onClick={moveFlag} />
-        <Chart history={sim.history} now={sim.time} />
-        <Terms terms={sim.terms} />
+        <Chart history={sim.history} now={sim.time} graphed={graphed} />
+        <Terms terms={sim.terms} graphed={graphed} onGraphedChange={(key, on) => setGraphed({ ...graphed, [key]: on })} />
       </div>
 
       <div className={`flex min-h-0 flex-col justify-between gap-4 overflow-auto p-5 ${panel}`}>
@@ -220,21 +246,64 @@ function Track({
   );
 }
 
-function Chart({ history, now }: { history: Sample[]; now: number }) {
+function Chart({ history, now, graphed }: { history: Sample[]; now: number; graphed: Record<TermKey, boolean> }) {
   const width = 1000;
   const height = 360;
   const x = (time: number) => ((time - (now - HISTORY_SECONDS)) / HISTORY_SECONDS) * width;
   const y = (value: number) => height - ((value - TRACK_MIN) / (TRACK_MAX - TRACK_MIN)) * height;
   const line = (pick: (sample: Sample) => number) =>
     history.map((sample, index) => `${index === 0 ? 'M' : 'L'}${x(sample.time).toFixed(1)},${y(pick(sample)).toFixed(1)}`).join('');
+  // Terms are pushes, not positions, so they get their own scale: 0 in the middle, ±OUTPUT_LIMIT
+  // at the edges, clamped like the bars below the chart.
+  const termY = (value: number) => height / 2 - (Math.max(-OUTPUT_LIMIT, Math.min(OUTPUT_LIMIT, value)) / OUTPUT_LIMIT) * (height / 2);
+  const graphedTerms = TERMS.filter((term) => graphed[term.key]);
   const last = history[history.length - 1];
+  // The flag line is drawn as steps (across, then up or down) so its length is easy to know:
+  // seconds of history plus distance the flag moved. Offsetting the dashes by the part that has
+  // already scrolled off the left keeps each dash on the same moment, so they scroll with the data.
+  const svgRef = useRef<SVGSVGElement>(null);
+  const svgSize = useElementSize(svgRef);
+  const setpointPath = history
+    .map((sample, index) => {
+      if (index === 0) return `M${x(sample.time).toFixed(1)},${y(sample.setpoint).toFixed(1)}`;
+      const across = `H${x(sample.time).toFixed(1)}`;
+      return sample.setpoint === history[index - 1].setpoint ? across : `${across}V${y(sample.setpoint).toFixed(1)}`;
+    })
+    .join('');
+  const first = history[0];
+  const dashPeriod = SETPOINT_DASH[0] + SETPOINT_DASH[1];
+  const scrolledOff = first
+    ? first.time * (svgSize.width / HISTORY_SECONDS) + first.setpointTravel * (svgSize.height / (TRACK_MAX - TRACK_MIN))
+    : 0;
   return (
     <div className={`relative min-h-0 p-3 ${panel}`}>
-      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="h-full w-full">
+      <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="h-full w-full">
         {[0, 1].map((value) => (
           <line key={value} x1={0} x2={width} y1={y(value)} y2={y(value)} stroke={ink} strokeOpacity={0.12} strokeWidth={2} vectorEffect="non-scaling-stroke" />
         ))}
-        <path d={line((sample) => sample.setpoint)} fill="none" stroke={ink} strokeWidth={3} strokeDasharray="10 8" vectorEffect="non-scaling-stroke" />
+        {graphedTerms.length > 0 ? (
+          <line x1={0} x2={width} y1={height / 2} y2={height / 2} stroke={ink} strokeOpacity={0.25} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+        ) : null}
+        {graphedTerms.map((term) => (
+          <path
+            key={term.key}
+            d={history.map((sample, index) => `${index === 0 ? 'M' : 'L'}${x(sample.time).toFixed(1)},${termY(sample.terms[term.key]).toFixed(1)}`).join('')}
+            fill="none"
+            stroke={term.color}
+            strokeWidth={3}
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+        <path
+          d={setpointPath}
+          fill="none"
+          stroke={ink}
+          strokeWidth={3}
+          strokeDasharray={SETPOINT_DASH.join(' ')}
+          strokeDashoffset={(scrolledOff % dashPeriod).toFixed(1)}
+          vectorEffect="non-scaling-stroke"
+        />
         <path d={line((sample) => sample.position)} fill="none" stroke={cherry} strokeWidth={5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       </svg>
       {last ? (
@@ -243,33 +312,70 @@ function Chart({ history, now }: { history: Sample[]; now: number }) {
           style={{ top: `calc(0.75rem + (100% - 1.5rem) * ${1 - trackFraction(last.position)})`, background: cherry }}
         />
       ) : null}
-      <div className="absolute left-5 top-3 flex gap-5 text-lg font-black">
+      <div className="absolute left-5 right-5 top-3 flex flex-wrap gap-x-5 text-lg font-black">
         <span className="flex items-center gap-2">
           <span className="inline-block h-1 w-8 border-t-[3px] border-dashed border-[#1d1b2e]" /> where the flag is
         </span>
         <span className="flex items-center gap-2">
           <span className="inline-block h-1.5 w-8 rounded" style={{ background: cherry }} /> where the car is
         </span>
+        {graphedTerms.map((term) => (
+          <span key={term.key} className="flex items-center gap-2">
+            <span className="inline-block h-1 w-8 rounded" style={{ background: term.color }} /> {term.label}
+          </span>
+        ))}
       </div>
+      {graphedTerms.length > 0 ? (
+        <div className="pointer-events-none absolute bottom-3 left-5 text-base font-bold opacity-60">
+          Terms: middle line is 0, top and bottom are ±{OUTPUT_LIMIT}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function Terms({ terms }: { terms: { p: number; i: number; d: number; output: number } }) {
-  const rows: { label: string; value: number; color: string }[] = [
-    { label: 'P', value: terms.p, color: sky },
-    { label: 'I', value: terms.i, color: sun },
-    { label: 'D', value: terms.d, color: bubblegum },
-    { label: 'Push', value: terms.output, color: mint },
-  ];
+/** Rendered size of an element in CSS pixels, kept up to date as it resizes. */
+function useElementSize(ref: RefObject<Element | null>) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return size;
+}
+
+function Terms({
+  terms,
+  graphed,
+  onGraphedChange,
+}: {
+  terms: TermValues;
+  graphed: Record<TermKey, boolean>;
+  onGraphedChange: (key: TermKey, graphed: boolean) => void;
+}) {
+  const rows = TERMS.map((term) => ({ ...term, value: terms[term.key] }));
   return (
     <div className={`grid grid-cols-4 gap-4 px-5 py-3 ${panel}`}>
       {rows.map((row) => {
         const fraction = Math.max(-1, Math.min(1, row.value / OUTPUT_LIMIT));
         return (
           <div key={row.label}>
-            <div className="flex items-baseline justify-between font-black">
-              <span className="text-xl">{row.label}</span>
+            <div className="flex items-center justify-between font-black">
+              <label className="flex cursor-pointer items-center gap-2 text-xl" title={`Graph ${row.label}`}>
+                <input
+                  type="checkbox"
+                  checked={graphed[row.key]}
+                  onChange={(event) => onGraphedChange(row.key, event.target.checked)}
+                  className="h-5 w-5 cursor-pointer"
+                  style={{ accentColor: row.color }}
+                />
+                {row.label}
+              </label>
               <span className="text-xl tabular-nums">{row.value >= 0 ? '+' : '−'}{Math.abs(row.value).toFixed(2)}</span>
             </div>
             <div className="relative mt-1 h-4 overflow-hidden rounded-full border-[3px] border-[#1d1b2e] bg-[#f3f1ea]">
