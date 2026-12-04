@@ -92,6 +92,8 @@ The editor notices when someone seems stuck and offers help next to the code (`s
 
 In a race room, hints follow the talk (`src/assist/talk.ts`). They only use what the presenter's latest checkpoint has covered and never suggest a Toolbox helper that is still locked. For example, a car leaving the road before the feedforward slide gets told to add a little gain, not feedforward. Someone whose code is behind the room on the part that's failing is pointed at the step the room is on, and at **Catch up to presenter**. The solo playground follows no talk, so its hints can use everything.
 
+Hints also notice people who skip a step while their car still drives fine. Two and a half minutes after the presenter reaches a checkpoint, a player whose code still lacks one of the talk's steps (a PID for the motor, a PID for steering, or steering feedforward) gets a quieter nudge. Their line glows with the slide's own steps for that change. The card never opens by itself, never asks Claude, gives way to any real problem, and **Not now** dismisses it until the room moves on to another step. The presenter's stuck board counts these as **The talk’s next step**.
+
 In a race room, the presenter can add an Anthropic API key under **Host controls → Editor hints**. When a written hint hasn't helped (the card has been open 50 s, or 15 s after the last written step) and the player has been active in the last two minutes, the card asks Claude (Claude Opus 5.5, low effort) for a hint about that player's own code. There is no button for it. The key belongs to that room only:
 
 - It is checked with a free API call before it is saved, kept only in that room's Durable Object storage, and never sent back to any browser. Host controls show `sk-ant-…` and the last four characters.

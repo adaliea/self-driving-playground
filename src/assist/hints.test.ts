@@ -26,6 +26,9 @@ describe('writtenHints', () => {
     ['lane-weave', { amplitude: 1.2, periodSeconds: 3, steeringSaturated: false }],
     ['leaving-road', { edgeHits: 3, side: 'right', steeringWrongWay: false }],
     ['leaving-road', { edgeHits: 3, side: 'right', steeringWrongWay: true }],
+    ['next-step', { step: 'distance-pid', checkpoint: 'What I came up with' }],
+    ['next-step', { step: 'steering-pid' }],
+    ['next-step', { step: 'steering-feedforward' }],
     ...(['blocking', 'collisions', 'errors', 'speed', 'timeout', 'compile', 'unavailable'].map(
       (check) => ['rejected', { check, message: 'Turned down.', streak: 2 }] as [AssistSignalId, ActiveSignal['facts']],
     )),
@@ -158,5 +161,17 @@ describe('writtenHints in a room', () => {
     const text = allText(writtenHints(weave, declared, room('checkpoint-steering-pid')));
     expect(text).toMatch(/Give steering a PID/);
     expect(text).not.toMatch(/no D yet/);
+  });
+
+  it('walks through the talk’s next step the way the slides do', () => {
+    const pid = allText(writtenHints(signal('next-step', { step: 'distance-pid' }), starterExample.code, room('checkpoint-tuned-following')));
+    expect(pid).toMatch(/Toolbox → PID Controller Object → Insert usage/);
+    expect(pid).toMatch(/P first/);
+    expect(pid).toMatch(/Catch up to presenter/);
+    const steering = allText(writtenHints(signal('next-step', { step: 'steering-pid' }), starterExample.code, room('checkpoint-steering-pid')));
+    expect(steering).toMatch(/D first/);
+    expect(steering).not.toMatch(/Catch up to presenter/);
+    const feedforward = allText(writtenHints(signal('next-step', { step: 'steering-feedforward' }), starterExample.code, room('checkpoint-race-ready')));
+    expect(feedforward).toMatch(/Toolbox → Steering Feedforward/);
   });
 });

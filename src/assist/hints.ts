@@ -29,6 +29,8 @@ export function writtenHints(signal: ActiveSignal, code: string, talk?: AssistTa
       return leavingRoadHints(context);
     case 'rejected':
       return rejectedHints(context);
+    case 'next-step':
+      return nextStepHints(context);
   }
 }
 
@@ -521,6 +523,70 @@ function curveSteps(context: HintContext, hasFeedforward: boolean): HintStep[] {
       markdown: `Raise your steering gain a little on line ${context.line} (the multiplier, or **kp** if you steer with a PID) and watch the curves. The talk covers a better fix for curves later.`,
     },
   ];
+}
+
+// ---------------------------------------------------------------------------
+// The talk's next step, for someone whose car is fine but who hasn't taken it. Mirrors the slides.
+
+function nextStepHints(context: HintContext): HintStep[] {
+  const line = context.line;
+  let steps: HintStep[];
+  let behind: HintStep | undefined;
+  switch (context.facts.step) {
+    case 'steering-pid':
+      steps = [
+        {
+          title: 'Steering gets a PID',
+          markdown:
+            'The room has swapped the fixed steering multiplier for a PID: the same idea as the distance PID, now on how far you are from the lane center.',
+        },
+        {
+          title: 'Adding it',
+          markdown: `On line ${line}, select \`lane.centerOffset * 0.3\`, then **Toolbox → PID Controller Object → Insert usage**. It starts out steering exactly as before.`,
+        },
+        {
+          title: 'Tune it',
+          markdown:
+            '**D first**: raise kd until the weaving calms down. **Then P**: raise kp until the car snaps back to the center. Probably no I. Your PID graphs itself under **Telemetry → History**.',
+        },
+      ];
+      if (roomReached(context.talk, 'checkpoint-tuned-steering')) behind = catchUpStep(context, 'a steering PID');
+      break;
+    case 'steering-feedforward':
+      steps = [
+        {
+          title: 'Feedforward for the curves',
+          markdown:
+            'A PID only reacts once the car has drifted. **Feedforward** steers with the curve you can see coming, so the PID only fixes what’s left:\n\n$$u = \\underbrace{u_{ff}}_{\\text{the curve}} + \\underbrace{u_{fb}}_{\\text{the drift}}$$',
+        },
+        {
+          title: 'Adding it',
+          markdown: `On line ${line}, click just before the \`;\` after the PID call, type \`+\`, then **Toolbox → Steering Feedforward → Insert usage**.`,
+          snippet: '+ steeringFeedforward(lane.curvature, input.ego.speed)',
+        },
+      ];
+      behind = catchUpStep(context, 'steering feedforward');
+      break;
+    default:
+      steps = [
+        {
+          title: 'The room has moved to a PID',
+          markdown:
+            'Your motor still uses bang-bang: fixed commands. The room now lets a PID set the motor, pushing in proportion to how far the gap is from the distance you want.',
+        },
+        {
+          title: 'Adding it',
+          markdown: `On line ${line}, delete \`let motor = 0.5;\` and the if-blocks after it, type \`let motor = \`, then **Toolbox → PID Controller Object → Insert usage**.`,
+        },
+        {
+          title: 'Tune it',
+          markdown:
+            '**P first**: raise kp until the car reacts quickly. **Then D**: raise kd until the bouncing calms down. **Then a little I** if it settles off target. Your PID graphs itself under **Telemetry → History**.',
+        },
+      ];
+      if (roomReached(context.talk, 'checkpoint-tuned-following')) behind = catchUpStep(context, 'a distance PID');
+  }
+  return behind ? [...steps, behind] : steps;
 }
 
 // ---------------------------------------------------------------------------

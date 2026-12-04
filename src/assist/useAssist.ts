@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssistEngine } from './detectors';
 import { writtenHints } from './hints';
-import { SNOOZE_MS, TICK_MS, advanceFocus, type Focus } from './focus';
+import { NUDGE_SIGNALS, SNOOZE_MS, TICK_MS, advanceFocus, snoozeKey, type Focus } from './focus';
 import {
   ASSIST_SIGNAL_LABELS,
   type AiHint,
@@ -119,6 +119,7 @@ export function useAssist({ bridge, engine, storageNamespace, code, compileError
         running: inputs.running,
         lastEditAt: lastEditRef.current,
         rejection: inputs.bridge?.rejection,
+        talk: inputs.bridge?.talk,
       });
       const current = focusRef.current;
       const result = advanceFocus(current, {
@@ -171,7 +172,8 @@ export function useAssist({ bridge, engine, storageNamespace, code, compileError
 
   const close = useCallback(() => {
     const current = focusRef.current;
-    if (current) snoozedRef.current.set(current.signal.id, Date.now() + SNOOZE_MS);
+    // A nudge stays dismissed until the room moves to another step; a problem comes back after a while.
+    if (current) snoozedRef.current.set(snoozeKey(current.signal), NUDGE_SIGNALS.has(current.signal.id) ? Infinity : Date.now() + SNOOZE_MS);
     setFocus(undefined);
   }, []);
 

@@ -225,3 +225,41 @@ describe('AssistEngine', () => {
     expect(countCrossings([0.5, 0.1, -0.1, 0.2, -0.5, -0.2, 0.4], 0.3)).toBe(2);
   });
 });
+
+describe('AssistEngine and the talk’s next step', () => {
+  const room = (checkpointId: string, lockedHelpers: string[] = []) => ({ talk: { checkpointId, lockedHelpers } });
+  const nextStep = (code: string, extra: Partial<AssistObservation>) =>
+    new AssistEngine().evaluate(observation(code, START, extra)).find((signal) => signal.id === 'next-step');
+
+  it('notices bang-bang once the room has moved to a PID, at the motor line', () => {
+    const signal = nextStep(brakingStarterExample.code, room('checkpoint-pid'));
+    expect(signal?.facts.step).toBe('distance-pid');
+    expect(brakingStarterExample.code.split('\n')[signal!.line - 1]).toMatch(/let motor = 0\.5/);
+  });
+
+  it('asks for the earliest missing step, and nothing once the code has caught up', () => {
+    expect(nextStep(exampleCode('checkpoint-tuned-following'), room('checkpoint-race-ready'))?.facts.step).toBe('steering-pid');
+    expect(nextStep(exampleCode('checkpoint-tuned-steering'), room('checkpoint-race-ready'))?.facts.step).toBe('steering-feedforward');
+    expect(nextStep(exampleCode('checkpoint-race-ready'), room('checkpoint-race-ready'))).toBeUndefined();
+  });
+
+  it('does not count a TODO comment as taking the step', () => {
+    // The steering-PID checkpoint names lanePid.update in a comment but still steers with a multiplier.
+    expect(nextStep(exampleCode('checkpoint-steering-pid'), room('checkpoint-steering-pid'))?.facts.step).toBe('steering-pid');
+  });
+
+  it('stays quiet before any checkpoint, in the solo playground, for locked helpers, and while the code does not compile', () => {
+    expect(nextStep(starterExample.code, {})).toBeUndefined();
+    expect(nextStep(starterExample.code, { talk: { lockedHelpers: [] } })).toBeUndefined();
+    expect(nextStep(exampleCode('checkpoint-tuned-steering'), room('checkpoint-race-ready', ['steering-feedforward']))).toBeUndefined();
+    expect(nextStep(brakingStarterExample.code, { ...room('checkpoint-pid'), compileErrors: ["Line 3, column 1: ';' expected."] })).toBeUndefined();
+  });
+
+  it('keys the nudge by checkpoint and step, so a new one starts a fresh wait', () => {
+    const engine = new AssistEngine();
+    const first = engine.evaluate(observation(brakingStarterExample.code, START, room('checkpoint-pid')))[0];
+    const later = engine.evaluate(observation(brakingStarterExample.code, START + 60_000, room('checkpoint-tuned-following')))[0];
+    expect(first.key).not.toBe(later.key);
+    expect(later.since).toBe(START + 60_000);
+  });
+});

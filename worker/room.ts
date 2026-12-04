@@ -447,6 +447,8 @@ export class Room extends DurableObject<Env> {
     };
     const unavailable = (message: string) => send(socket, { type: 'assist-hint-unavailable', requestId, message });
     if (new TextEncoder().encode(request.source).byteLength > MAX_SOURCE_BYTES) return unavailable('Your code is too long for a Claude hint.');
+    // The talk's next step is a nudge with written steps only; it never spends the room's budget.
+    if (request.signal === 'next-step') return unavailable('Claude hints are only for problems.');
 
     const assist = await this.assist();
     const key = await this.ctx.storage.get<string>('assistKey');
