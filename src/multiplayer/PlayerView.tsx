@@ -1,6 +1,8 @@
 import { CheckCircle2, Flag, Loader2, LogOut, Send, ShieldCheck, Trophy, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import App, { type AppTopBarContext } from '../App';
+import type { AiHint, AiHintRequest, AssistPlayerConfig, AssistSignalId } from '../assist/types';
+import type { AssistBridge } from '../assist/useAssist';
 import { checkpointExamples, starterExample } from '../toolbox';
 import { Button } from '../ui/Button';
 import { RoomConnection, joinRoom, readStoredJson, roomSocketUrl, writeStoredJson, type ConnectionStatus } from './connection';
@@ -179,7 +181,14 @@ interface RoomState {
   statusByVersion: Record<number, DriverStatusUpdate>;
   validation?: ValidationState;
   notice?: string;
+  assist: AssistPlayerConfig;
+  /** The latest test-drive rejection and how many times in a row it failed the same check. */
+  rejection?: { check: string; message: string; streak: number };
 }
+
+const AI_HINT_TIMEOUT_MS = 70_000;
+const NO_QUIET_SIGNALS: AssistSignalId[] = [];
+const EARLY_TALK_QUIET_SIGNALS: AssistSignalId[] = ['crashing'];
 
 function PlayerRoom({ session, onLeave }: { session: PlayerSession; onLeave: () => void }) {
   const [state, setState] = useState<RoomState>({
@@ -188,12 +197,22 @@ function PlayerRoom({ session, onLeave }: { session: PlayerSession; onLeave: () 
     leaderboard: [],
     presentation: DEFAULT_PRESENTATION,
     statusByVersion: {},
+    assist: { hints: true, ai: false },
   });
   const connectionRef = useRef<RoomConnection<ServerToPlayerMessage, PlayerToServerMessage>>();
   const pendingSourceRef = useRef<string>();
+  const pendingHintsRef = useRef(new Map<string, { resolve: (hint: AiHint) => void; reject: (error: Error) => void }>());
+  const stuckRef = useRef<AssistSignalId[]>([]);
 
   useEffect(() => {
     const handleMessage = (message: ServerToPlayerMessage) => {
+      if (message.type === 'assist-hint' || message.type === 'assist-hint-unavailable') {
+        const pending = pendingHintsRef.current.get(message.requestId);
+        pendingHintsRef.current.delete(message.requestId);
+        if (message.type === 'assist-hint') pending?.resolve(message.hint);
+        else pending?.reject(new Error(message.message));
+        return;
+      }
       setState((current) => {
         switch (message.type) {
           case 'welcome':
@@ -218,18 +237,30 @@ function PlayerRoom({ session, onLeave }: { session: PlayerSession; onLeave: () 
             const source = current.validation?.source ?? pendingSourceRef.current;
             return {
               ...current,
+              rejection: undefined,
               submittedVersion: message.version,
               submittedSource: source ?? current.submittedSource,
               validation: { phase: 'passed', report: message.report, source, version: message.version },
               notice: undefined,
             };
           }
-          case 'submission-rejected':
+          case 'submission-rejected': {
+            const issue = message.report.issues[0];
+            const check = issue?.check ?? 'unknown';
+            // A test drive that couldn't run says nothing about the code.
+            const rejection =
+              issue && check !== 'unavailable'
+                ? { check, message: issue.message, streak: current.rejection?.check === check ? current.rejection.streak + 1 : 1 }
+                : current.rejection;
             return {
               ...current,
+              rejection,
               validation: { phase: 'rejected', report: message.report, source: current.validation?.source ?? pendingSourceRef.current },
               notice: undefined,
             };
+          }
+          case 'assist-config':
+            return { ...current, assist: message.config };
           case 'round-state':
             return { ...current, round: message.state };
           case 'presentation':
@@ -248,11 +279,63 @@ function PlayerRoom({ session, onLeave }: { session: PlayerSession; onLeave: () 
     const connection = new RoomConnection<ServerToPlayerMessage, PlayerToServerMessage>(
       roomSocketUrl(session.roomCode, { role: 'player', playerId: session.playerId, token: session.playerToken }),
       handleMessage,
-      (status) => setState((current) => ({ ...current, connection: status })),
+      (status) => {
+        setState((current) => ({ ...current, connection: status }));
+        // The room forgets the stuck board when it restarts; tell it again on every (re)connect.
+        if (status === 'open' && stuckRef.current.length > 0) connection.send({ type: 'assist-status', signals: stuckRef.current });
+      },
     );
     connectionRef.current = connection;
-    return () => connection.close();
+    const pendingHints = pendingHintsRef.current;
+    return () => {
+      connection.close();
+      for (const pending of pendingHints.values()) pending.reject(new Error('Left the room.'));
+      pendingHints.clear();
+    };
   }, [session]);
+
+  const requestAiHint = useCallback((request: AiHintRequest) => {
+    return new Promise<AiHint>((resolve, reject) => {
+      const requestId = `h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      if (!connectionRef.current?.send({ type: 'assist-request', requestId, request })) {
+        reject(new Error('Not connected to the room.'));
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        pendingHintsRef.current.delete(requestId);
+        reject(new Error('Claude took too long. Try the written steps for now.'));
+      }, AI_HINT_TIMEOUT_MS);
+      pendingHintsRef.current.set(requestId, {
+        resolve: (hint) => {
+          window.clearTimeout(timer);
+          resolve(hint);
+        },
+        reject: (error) => {
+          window.clearTimeout(timer);
+          reject(error);
+        },
+      });
+    });
+  }, []);
+
+  const reportStuck = useCallback((signals: AssistSignalId[]) => {
+    stuckRef.current = signals;
+    connectionRef.current?.send({ type: 'assist-status', signals });
+  }, []);
+
+  const assist = useMemo(
+    (): AssistBridge => ({
+      hints: state.assist.hints,
+      ai: state.assist.ai,
+      requestAiHint,
+      reportStuck,
+      rejection: state.rejection,
+      checkpointId: state.presentation.checkpointId,
+      // The starter crashes on purpose: that's the bang-bang slide's point. Crash hints start once the talk moves on.
+      quietSignals: state.presentation.checkpointId ? NO_QUIET_SIGNALS : EARLY_TALK_QUIET_SIGNALS,
+    }),
+    [state.assist.hints, state.assist.ai, state.rejection, state.presentation.checkpointId, requestAiHint, reportStuck],
+  );
 
   const submit = useCallback((source: string) => {
     pendingSourceRef.current = source;
@@ -280,6 +363,7 @@ function PlayerRoom({ session, onLeave }: { session: PlayerSession; onLeave: () 
       lockedHelpers={state.presentation.lockedHelpers}
       catchUp={checkpointExamples.find((example) => example.id === state.presentation.checkpointId)}
       settingsPush={settingsPush}
+      assist={assist}
     />
   );
 }

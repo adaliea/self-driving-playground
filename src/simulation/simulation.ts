@@ -504,6 +504,16 @@ export class Simulation {
   }
 
   /**
+   * How far a player's car is from the center of the lane it last settled in (m, positive is right),
+   * and the lane width. Defaults to the first player, the car of the solo playground.
+   */
+  playerLaneOffset(id = this.primaryId): { offset: number; laneWidth: number } {
+    const vehicle = this.playerVehicle(id);
+    const lane = vehicle.settledLane ?? vehicle.laneIndex;
+    return { offset: vehicle.lateral - this.road.getLaneCenterOffset(lane), laneWidth: this.road.laneWidth };
+  }
+
+  /**
    * The nearest vehicle ahead whose body comes within `lateralMargin` meters of overlapping the
    * player's: true bumper-to-bumper gap and its speed.
    */

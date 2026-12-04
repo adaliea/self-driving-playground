@@ -12,6 +12,7 @@ import {
   type RoundPhase,
   type ServerToHostMessage,
 } from './protocol';
+import { ASSIST_SIGNAL_LABELS, type AssistAdminState, type AssistSignalId } from '../assist/types';
 import { RaceEngine, type DriverView, type LiveStanding, type RaceConfig } from './RaceEngine';
 import { RACE_SCORING } from './scoring';
 
@@ -61,6 +62,7 @@ export function HostView() {
   const [config, setConfig] = useState<RaceConfig>();
   const [controlsOpen, setControlsOpen] = useState(false);
   const [presentation, setPresentation] = useState<PresentationState>(DEFAULT_PRESENTATION);
+  const [assist, setAssist] = useState<AssistAdminState>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<RaceEngine>();
   const connectionRef = useRef<RoomConnection<ServerToHostMessage, HostToServerMessage>>();
@@ -117,6 +119,9 @@ export function HostView() {
           break;
         case 'presentation':
           setPresentation(message.state);
+          break;
+        case 'assist-admin':
+          setAssist(message.state);
           break;
         case 'submission':
           void engine.submit(message.playerId, message.version, message.source);
@@ -531,10 +536,155 @@ export function HostView() {
                 );
               })}
             </div>
+            {assist ? <HintControls assist={assist} send={(message) => connectionRef.current?.send(message)} /> : null}
             {error ? <div className="mt-2 text-xs text-[#ef233c]">{error}</div> : null}
           </div>
         ) : null}
-        <HostButton onClick={() => setControlsOpen((open) => !open)}>{controlsOpen ? 'Hide controls' : '⚙ Host controls'}</HostButton>
+        <div className="flex items-center gap-2">
+          {assist && !controlsOpen ? <StuckPill stuck={assist.stuck} onClick={() => setControlsOpen(true)} /> : null}
+          <HostButton onClick={() => setControlsOpen((open) => !open)}>{controlsOpen ? 'Hide controls' : '⚙ Host controls'}</HostButton>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function stuckEntries(stuck: AssistAdminState['stuck']): [AssistSignalId, number][] {
+  return (Object.entries(stuck) as [AssistSignalId, number][]).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]);
+}
+
+/** How many players are stuck right now, next to the controls button. Counts only, never names. */
+function StuckPill({ stuck, onClick }: { stuck: AssistAdminState['stuck']; onClick: () => void }) {
+  const entries = stuckEntries(stuck);
+  if (entries.length === 0) return null;
+  const [top, count] = entries[0];
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title="Players the editor thinks are stuck, by problem"
+      className="rounded-xl border-[3px] border-[#1d1b2e] bg-[#ffd23f] px-3 py-1.5 text-sm font-black shadow-[3px_3px_0_#1d1b2e]"
+      style={{ color: ink }}
+    >
+      💡 {count} stuck: {ASSIST_SIGNAL_LABELS[top]}
+      {entries.length > 1 ? ` +${entries.length - 1}` : ''}
+    </button>
+  );
+}
+
+function HintControls({ assist, send }: { assist: AssistAdminState; send: (message: HostToServerMessage) => void }) {
+  const [keyDraft, setKeyDraft] = useState('');
+  const [savingKey, setSavingKey] = useState(false);
+  const entries = stuckEntries(assist.stuck);
+  const keyHint = assist.keyHint;
+  // Clear the "Checking…" state when the server answers, with the saved key or an error.
+  useEffect(() => setSavingKey(false), [keyHint, assist.keySetAt, assist.keyError]);
+  useEffect(() => {
+    if (!savingKey) return undefined;
+    const timer = window.setTimeout(() => setSavingKey(false), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [savingKey]);
+  const input = 'rounded border-2 border-[#1d1b2e] bg-white px-1 text-[#1d1b2e]';
+
+  return (
+    <div className="mt-3 border-t-2 border-[#1d1b2e] pt-2">
+      <div className="text-xs font-black uppercase tracking-widest opacity-60">Editor hints</div>
+      <div className="mt-1 rounded-lg bg-[#1d1b2e]/5 px-2 py-1">
+        <div className="text-xs font-black opacity-60">Stuck right now</div>
+        {entries.length === 0 ? (
+          <div className="text-xs opacity-60">Nobody, as far as the editor can tell.</div>
+        ) : (
+          entries.map(([signal, count]) => (
+            <div key={signal} className="flex justify-between text-xs">
+              <span>{ASSIST_SIGNAL_LABELS[signal]}</span>
+              <span className="tabular-nums">{count}</span>
+            </div>
+          ))
+        )}
+      </div>
+      <label className="flex items-center justify-between gap-2 py-1">
+        Hints in players’ editors
+        <input type="checkbox" checked={assist.hintsEnabled} onChange={(event) => send({ type: 'assist-settings', hintsEnabled: event.target.checked })} />
+      </label>
+      <label className={`flex items-center justify-between gap-2 py-1 ${keyHint && assist.hintsEnabled ? '' : 'opacity-50'}`}>
+        Claude hints when written ones don’t help
+        <input
+          type="checkbox"
+          disabled={!keyHint || !assist.hintsEnabled}
+          checked={assist.aiEnabled && Boolean(keyHint)}
+          onChange={(event) => send({ type: 'assist-settings', aiEnabled: event.target.checked })}
+        />
+      </label>
+      {keyHint ? (
+        <div className="flex items-center justify-between gap-2 py-1 text-xs">
+          <span>
+            Key <span className="font-mono">{keyHint}</span>
+          </span>
+          <button
+            type="button"
+            className="rounded border-2 border-[#1d1b2e] px-2 font-black"
+            onClick={() => {
+              if (window.confirm('Remove this room’s Anthropic key? Claude hints stop right away.')) send({ type: 'assist-key', key: null });
+            }}
+          >
+            Remove key
+          </button>
+        </div>
+      ) : (
+        <form
+          className="flex items-center gap-2 py-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!keyDraft.trim()) return;
+            setSavingKey(true);
+            send({ type: 'assist-key', key: keyDraft.trim() });
+            setKeyDraft('');
+          }}
+        >
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder="Anthropic key for this room"
+            value={keyDraft}
+            onChange={(event) => setKeyDraft(event.target.value)}
+            className={`min-w-0 flex-1 text-xs ${input}`}
+          />
+          <button type="submit" disabled={savingKey || !keyDraft.trim()} className="rounded border-2 border-[#1d1b2e] px-2 text-xs font-black disabled:opacity-40">
+            {savingKey ? 'Checking…' : 'Save'}
+          </button>
+        </form>
+      )}
+      {assist.keyError ? <div className="text-xs text-[#ef233c]">{assist.keyError}</div> : null}
+      {assist.disabledByServer ? (
+        <div className="text-xs text-[#ef233c]">Claude hints are switched off for every room on this server (DISABLE_AI_HINTS).</div>
+      ) : null}
+      <label className="flex items-center justify-between gap-2 py-1">
+        Room budget ($)
+        <input
+          type="number"
+          min={0}
+          max={500}
+          step={5}
+          defaultValue={assist.budgetUsd}
+          key={`budget-${assist.budgetUsd}`}
+          onBlur={(event) => send({ type: 'assist-settings', budgetUsd: clampInput(event.target.value, 0, 500, assist.budgetUsd) })}
+          className={`w-20 ${input}`}
+        />
+      </label>
+      <label className="flex items-center justify-between gap-2 py-1">
+        Claude hints per player
+        <input
+          type="number"
+          min={0}
+          max={50}
+          defaultValue={assist.perPlayerLimit}
+          key={`limit-${assist.perPlayerLimit}`}
+          onBlur={(event) => send({ type: 'assist-settings', perPlayerLimit: clampInput(event.target.value, 0, 50, assist.perPlayerLimit) })}
+          className={`w-20 ${input}`}
+        />
+      </label>
+      <div className="text-xs opacity-70">
+        Spent ${assist.spentUsd.toFixed(2)} of ${assist.budgetUsd.toFixed(0)} · {assist.aiHintCount} Claude hint{assist.aiHintCount === 1 ? '' : 's'}
       </div>
     </div>
   );

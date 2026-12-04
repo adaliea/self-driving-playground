@@ -86,6 +86,20 @@ Rejected code never reaches the presenter, and the player's previous version kee
 
 The room server is a Cloudflare Worker (`worker/`) with one Durable Object per room, using hibernatable WebSockets. `npm run dev` runs it locally through `@cloudflare/vite-plugin`. It stores players, their latest source, the round state, and the leaderboard for up to 24 hours of inactivity. It enforces a 64 KB source limit, a 3 s submission interval, and a maximum of 100 players per room, and only the host token may publish round state or leaderboards.
 
+### Editor hints
+
+The editor notices when someone seems stuck and offers help next to the code (`src/assist/`). It watches for code that hasn't compiled for a while, red underlines that stay, a repeating runtime error, a car that won't move, keeps causing crashes, weaves across its lane or keeps leaving it, and the room's test drive rejecting the same problem twice. After a problem has lasted a little while, its line glows and a lightbulb appears in the gutter. Clicking either opens a hint card; if nobody does, the card opens by itself 45 s later. Cards start with a gentle nudge, then go deeper one step at a time (the concept, typeset math where it helps, which line to look at, a small snippet to copy), with a chart of what the car was doing. **Not now** hides a problem for 3 minutes, and **Turn off hints** turns them off in that browser for that room or the playground (the status bar offers to turn them back on). The written hints are free and also run in the solo playground.
+
+In a race room, the presenter can add an Anthropic API key under **Host controls → Editor hints**. When a written hint hasn't helped (the card has been open 50 s, or 15 s after the last written step) and the player has been active in the last two minutes, the card asks Claude (Claude Opus 5.5, low effort) for a hint about that player's own code. There is no button for it. The key belongs to that room only:
+
+- It is checked with a free API call before it is saved, kept only in that room's Durable Object storage, and never sent back to any browser. Host controls show `sk-ant-…` and the last four characters.
+- **Claude hints** turns them off for the room straight away, **Hints in players' editors** turns off all hints, and **Remove key** deletes the key. It is also deleted with the rest of the room after 24 hours without activity.
+- Each room has a budget (default $100) and a per-player limit (default 8 Claude hints). The server reserves the most a call can cost before making it and charges the real cost from the response's token usage, so concurrent calls can't overspend. Calls are spaced at least 45 s apart per player, at most 6 run at once per room, and the same code and problem get the cached answer.
+- To turn Claude hints off in every room without a redeploy, set `DISABLE_AI_HINTS` to `true` on the Worker as a secret (`npx wrangler secret put DISABLE_AI_HINTS`).
+- If the key stops working (for example it is revoked or its spend limit is reached), the room stops calling Claude and Host controls show why. Set the key again to resume. It's worth using a key from a Console workspace with its own spend limit as a backstop.
+
+With prompt caching (the 19K-token system prompt with the API, toolbox and checkpoints is cached for an hour), a hint costs about $0.013 and takes about 5 s; the first call in an hour costs about $0.16 because it writes the cache. Hints only go to the player they're about: other players and the presenter never see anyone's code. The presenter sees only counts: a **💡 N stuck** pill next to the controls button, and a **Stuck right now** list of how many players are stuck on each problem, so they can address the most common one with the whole room.
+
 ## Project Structure
 
 ```text
