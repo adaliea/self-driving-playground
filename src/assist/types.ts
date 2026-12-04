@@ -155,8 +155,21 @@ export interface AiHintRequest {
   seenHints: string[];
   /** Short plain-text telemetry summary, at most a couple of KB. */
   telemetry: string;
-  /** Example id of the presenter's latest checkpoint, if any: where the talk is up to. */
+  /** Example id of the presenter's latest checkpoint, if any. The server fills this in from the room. */
   checkpointId?: string;
+  /** Toolbox helpers (snippet ids) the presenter still has locked. The server fills this in from the room. */
+  lockedHelpers?: string[];
+}
+
+/**
+ * Where a room's talk is up to, so hints point at the step the room is on and never at a locked helper.
+ * Undefined in the solo playground, which follows no talk.
+ */
+export interface AssistTalk {
+  /** Example id of the presenter's latest checkpoint; undefined near the start of the talk. */
+  checkpointId?: string;
+  /** Toolbox snippet ids the presenter still has locked. */
+  lockedHelpers: readonly string[];
 }
 
 /** Room-wide assistance settings the server sends each player. */

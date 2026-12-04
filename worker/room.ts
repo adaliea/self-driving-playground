@@ -437,7 +437,14 @@ export class Room extends DurableObject<Env> {
     await this.saveAssist(assist);
   }
 
-  private async handleHintRequest(socket: WebSocket, playerId: string, requestId: string, request: AiHintRequest): Promise<void> {
+  private async handleHintRequest(socket: WebSocket, playerId: string, requestId: string, playerRequest: AiHintRequest): Promise<void> {
+    // Where the talk is comes from the room, not the player, so Claude stays on the presenter's path.
+    const presentation = await this.presentationState();
+    const request: AiHintRequest = {
+      ...playerRequest,
+      checkpointId: presentation.checkpointId,
+      lockedHelpers: [...presentation.lockedHelpers].sort(),
+    };
     const unavailable = (message: string) => send(socket, { type: 'assist-hint-unavailable', requestId, message });
     if (new TextEncoder().encode(request.source).byteLength > MAX_SOURCE_BYTES) return unavailable('Your code is too long for a Claude hint.');
 
@@ -450,7 +457,7 @@ export class Room extends DurableObject<Env> {
     const used = assist.perPlayer[playerId] ?? 0;
     if (used >= assist.perPlayerLimit) return unavailable('You’ve used all your Claude hints for this room.');
 
-    const cacheKey = `${playerId}:${request.signal}:${await sha256(request.source)}`;
+    const cacheKey = `${playerId}:${request.signal}:${request.checkpointId ?? ''}:${request.lockedHelpers?.join(',')}:${await sha256(request.source)}`;
     const cached = this.hintCache.get(cacheKey);
     if (cached) {
       send(socket, { type: 'assist-hint', requestId, hint: cached });
