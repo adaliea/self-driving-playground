@@ -28,16 +28,21 @@ interface VisualDefinition {
   draw: (t: number) => ReactNode;
 }
 
-export function ToolboxVisual({ snippetId }: { snippetId: string }) {
+/**
+ * `slide` shrinks the drawing to fit its box when needed, so a caption sized for a projector always
+ * fits below it, for the presentation deck. `panel` is the toolbox menu's natural-height version.
+ */
+export function ToolboxVisual({ snippetId, variant = 'panel' }: { snippetId: string; variant?: 'panel' | 'slide' }) {
   const visual = visuals[snippetId];
   const t = useAnimationClock(visual?.stillAt ?? 0, snippetId);
   if (!visual) return null;
+  const slide = variant === 'slide';
 
   return (
-    <figure className="m-0">
+    <figure className={slide ? 'm-0 flex h-full min-h-0 flex-col justify-center' : 'm-0'}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="block h-auto w-full rounded-md border border-border bg-background"
+        className={`block h-auto w-full rounded-md border border-border bg-background ${slide ? 'min-h-0' : ''}`}
         role="img"
         aria-label={visual.label}
         fontFamily='"IBM Plex Sans", ui-sans-serif, system-ui, sans-serif'
@@ -45,7 +50,9 @@ export function ToolboxVisual({ snippetId }: { snippetId: string }) {
       >
         {visual.draw(t)}
       </svg>
-      <figcaption className="mt-2 text-xs leading-5 text-muted-foreground">{visual.caption}</figcaption>
+      <figcaption className={slide ? 'mt-3 text-lg font-bold leading-snug text-[#c9d4d6]' : 'mt-2 text-xs leading-5 text-muted-foreground'}>
+        {visual.caption}
+      </figcaption>
     </figure>
   );
 }
@@ -640,7 +647,7 @@ function drawLateralVelocity(t: number): ReactNode {
   const sample = lateralSamples[Math.floor(mod(t, LATERAL_CYCLE * 2) / LATERAL_DT) % lateralSamples.length];
   const scale = 12;
   const laneWidth = 3.7 * scale;
-  const top = 40;
+  const top = 6;
   const laneCenter = top + laneWidth * 1.5;
   const egoX = 90;
   const egoY = laneCenter + sample.offset * scale;

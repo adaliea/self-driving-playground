@@ -12,7 +12,7 @@ const QUESTIONS: Record<CheatSheetVariant, string> = {
 export function CheatSheet({ variant = 'distance' }: { variant?: CheatSheetVariant }) {
   const script = variant === 'steering' ? STEERING_SCRIPT : DISTANCE_SCRIPT;
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(0,0.85fr)_minmax(0,1.5fr)] gap-5">
+    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-5">
       <TuningRecipe variant={variant} question={QUESTIONS[variant]} />
       <div className="grid min-h-0 grid-rows-[minmax(0,1.25fr)_minmax(0,1fr)] gap-5">
         <Card title="Adding the PID">
@@ -54,7 +54,7 @@ const SYMPTOMS: { see: string; try: ReactNode }[] = [
 
 function TuningRecipe({ variant, question }: { variant: CheatSheetVariant; question: string }) {
   return (
-    <div className={`flex min-h-0 flex-col gap-4 overflow-auto p-5 ${panel}`}>
+    <div className={`flex min-h-0 flex-col justify-between gap-4 overflow-auto p-5 ${panel}`}>
       <h2 className="text-3xl font-black">Tune in this order</h2>
       {variant === 'steering' ? (
         <ol className="grid gap-3">
@@ -82,9 +82,9 @@ function TuningRecipe({ variant, question }: { variant: CheatSheetVariant; quest
         </ol>
       )}
       <div className="mt-1 border-t-[3px] border-[#1d1b2e] pt-4">
-        <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-x-4 gap-y-3 text-xl font-bold">
-          <div className="text-base font-black opacity-60">If you see…</div>
-          <div className="text-base font-black opacity-60">try…</div>
+        <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-x-4 gap-y-3 text-2xl font-bold">
+          <div className="text-xl font-black opacity-60">If you see…</div>
+          <div className="text-xl font-black opacity-60">try…</div>
           {SYMPTOMS.map((symptom) => (
             <div key={symptom.see} className="contents">
               <div>{symptom.see}</div>
@@ -94,10 +94,10 @@ function TuningRecipe({ variant, question }: { variant: CheatSheetVariant; quest
         </div>
       </div>
       <div className="rounded-2xl border-[3px] border-[#1d1b2e] px-4 py-3" style={{ background: sun }}>
-        <div className="text-xl font-black">🤔 Think about it</div>
-        <p className="mt-1 text-lg font-bold leading-snug">{question}</p>
+        <div className="text-2xl font-black">🤔 Think about it</div>
+        <p className="mt-1 text-xl font-bold leading-snug">{question}</p>
       </div>
-      <p className="mt-auto text-lg font-bold opacity-70">
+      <p className="text-xl font-bold opacity-70">
         Change one gain at a time, then press Reset so every try starts the same way.
       </p>
     </div>
@@ -108,12 +108,12 @@ function RecipeStep({ color, label, title, children }: { color: string; label: s
   return (
     <li className="flex items-start gap-3">
       <span
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-[3px] border-[#1d1b2e] text-2xl font-black"
+        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-[3px] border-[#1d1b2e] text-3xl font-black"
         style={{ background: color }}
       >
         {label}
       </span>
-      <div className="text-xl font-bold leading-snug">
+      <div className="text-2xl font-bold leading-snug">
         <span className="font-black">{title}</span> {children}
       </div>
     </li>
@@ -241,6 +241,9 @@ function Ripple({ x, y, age }: { x: number; y: number; age: number }) {
 
 // ---------------------------------------------------------------------------
 // Adding the PID: a looping walkthrough in a mock editor, driven by a script
+//
+// The mocks below are sized in px, not rem: FitBox scales them as one picture, and the deck's rem
+// follows the screen size, so rem parts would shrink away from the px layout on small projectors.
 
 const ADD_WIDTH = 960;
 const ADD_HEIGHT = 540;
@@ -476,12 +479,12 @@ function AddPidAnimation({ script }: { script: AddScript }) {
   return (
     <div className="relative h-full w-full overflow-hidden rounded-xl border-[3px] border-[#1d1b2e]" style={{ background: editor.background }}>
       {/* Editor chrome */}
-      <div className="absolute inset-x-0 top-0 flex h-11 items-center border-b px-3 font-mono text-sm" style={{ background: editor.chrome, borderColor: editor.border, color: editor.muted }}>
-        <span className="border-b-2 pb-2 pt-2.5" style={{ color: editor.text, borderColor: editor.signal }}>
+      <div className="absolute inset-x-0 top-0 flex h-[44px] items-center border-b px-[12px] font-mono text-[14px] leading-[20px]" style={{ background: editor.chrome, borderColor: editor.border, color: editor.muted }}>
+        <span className="border-b-2 pb-[8px] pt-[10px]" style={{ color: editor.text, borderColor: editor.signal }}>
           Autopilot.ts
         </span>
         <span
-          className="absolute rounded-md border px-2.5 py-1 font-sans text-sm"
+          className="absolute rounded-md border px-[10px] py-[4px] font-sans text-[14px] leading-[20px]"
           style={{
             left: TOOLBOX_BUTTON.x - 46,
             top: 8,
@@ -493,7 +496,7 @@ function AddPidAnimation({ script }: { script: AddScript }) {
           🔧 Toolbox
         </span>
         <span
-          className="absolute rounded-md px-3 py-1 font-sans text-sm font-semibold"
+          className="absolute rounded-md px-[12px] py-[4px] font-sans text-[14px] leading-[20px] font-semibold"
           style={{ left: START_BUTTON.x - 40, top: 8, background: running ? editor.signal : editor.text, color: editor.background }}
         >
           {running ? '❚❚ Pause' : '▶ Start'}
@@ -519,7 +522,7 @@ function AddPidAnimation({ script }: { script: AddScript }) {
                 background: lineSelected ? editor.selection : lineGlow > 0 ? `rgba(255, 210, 63, ${0.28 * lineGlow})` : 'transparent',
               }}
             >
-              <span className="absolute left-0 w-9 text-right" style={{ color: '#3f4d51' }}>
+              <span className="absolute left-0 w-[36px] text-right" style={{ color: '#3f4d51' }}>
                 {number}
               </span>
               {line.segments.map((segment, index) => {
@@ -545,19 +548,19 @@ function AddPidAnimation({ script }: { script: AddScript }) {
       {/* Toolbox menu */}
       {menuOpen ? (
         <div
-          className="deck-pop absolute z-10 rounded-lg border p-2 font-sans text-sm shadow-xl"
+          className="deck-pop absolute z-10 rounded-lg border p-[8px] font-sans text-[14px] leading-[20px] shadow-xl"
           style={{ left: MENU.x, top: MENU.y, width: MENU.width, background: '#0e1416', borderColor: editor.border, color: editor.text }}
         >
-          <div className="flex items-center justify-between pb-1">
+          <div className="flex items-center justify-between pb-[4px]">
             <span className="font-semibold">{pidSelected ? 'PID Controller Object' : 'Clamp Helper'}</span>
-            <span className="rounded px-2 py-0.5 text-xs font-semibold" style={{ background: editor.text, color: editor.background }}>
+            <span className="rounded px-[8px] py-[2px] text-[12px] leading-[16px] font-semibold" style={{ background: editor.text, color: editor.background }}>
               {'{ }'} Insert usage
             </span>
           </div>
           {['Clamp Helper', 'Vehicle Filtering', 'PID Controller Object', 'Lane Reading'].map((item) => (
             <div
               key={item}
-              className="rounded px-2 py-1"
+              className="rounded px-[8px] py-[4px]"
               style={{
                 background: (item === 'PID Controller Object' ? pidSelected : item === 'Clamp Helper' && !pidSelected) ? '#1b2629' : 'transparent',
                 color: item === 'PID Controller Object' && pidSelected ? editor.text : editor.muted,
@@ -572,11 +575,11 @@ function AddPidAnimation({ script }: { script: AddScript }) {
       {/* Telemetry peek once running */}
       {running ? (
         <div
-          className="deck-pop absolute right-4 top-14 z-10 rounded-lg border px-3 py-2 font-sans text-xs"
+          className="deck-pop absolute right-[16px] top-[56px] z-10 rounded-lg border px-[12px] py-[8px] font-sans text-[12px] leading-[16px]"
           style={{ background: editor.chrome, borderColor: editor.border, color: editor.text }}
         >
           <div className="font-semibold">{script.pidName}</div>
-          <div className="mt-1 flex gap-3 font-mono" style={{ color: editor.muted }}>
+          <div className="mt-[4px] flex gap-[12px] font-mono" style={{ color: editor.muted }}>
             {['E', 'P', 'I', 'D', 'Out'].map((term) => (
               <span key={term}>{term}</span>
             ))}
@@ -590,11 +593,11 @@ function AddPidAnimation({ script }: { script: AddScript }) {
       <Pointer x={pointer.x} y={pointer.y} pressed={pressed} />
 
       {/* Step caption */}
-      <div className="absolute inset-x-3 bottom-3 z-20 flex items-center gap-3 rounded-xl border-[3px] border-[#1d1b2e] bg-white px-3 py-2" style={{ color: ink }}>
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-[3px] border-[#1d1b2e] text-lg font-black" style={{ background: sun }}>
+      <div className="absolute inset-x-[12px] bottom-[12px] z-20 flex items-center gap-[12px] rounded-xl border-[3px] border-[#1d1b2e] bg-white px-[12px] py-[8px]" style={{ color: ink }}>
+        <span className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full border-[3px] border-[#1d1b2e] text-[22px] leading-[28px] font-black" style={{ background: sun }}>
           {stepIndex + 1}
         </span>
-        <span key={stepIndex} className="deck-enter text-xl font-black">
+        <span key={stepIndex} className="deck-enter text-[26px] leading-[32px] font-black">
           {script.steps[stepIndex].text}
         </span>
       </div>
@@ -619,20 +622,20 @@ function TelemetryGuide({ pidName }: { pidName: string }) {
     }).join('');
 
   return (
-    <div className="grid h-full w-full grid-cols-[600px_minmax(0,1fr)] gap-5">
-      <div className="relative overflow-hidden rounded-xl border-[3px] border-[#1d1b2e] p-4 font-sans" style={{ background: editor.background, color: editor.text }}>
+    <div className="grid h-full w-full grid-cols-[520px_minmax(0,1fr)] gap-[20px]">
+      <div className="relative overflow-hidden rounded-xl border-[3px] border-[#1d1b2e] p-[16px] font-sans" style={{ background: editor.background, color: editor.text }}>
         <div className="flex items-center justify-between">
-          <span className="text-base font-semibold">Telemetry</span>
-          <span className="flex items-center gap-1.5 text-sm" style={{ color: editor.muted }}>
+          <span className="text-[16px] leading-[24px] font-semibold">Telemetry</span>
+          <span className="flex items-center gap-[6px] text-[14px] leading-[20px]" style={{ color: editor.muted }}>
             ⤢ Explore telemetry
             <Badge number={3} />
           </span>
         </div>
-        <div className="relative mt-3 rounded-lg border p-3" style={{ borderColor: editor.border }}>
-          <div className="flex items-center gap-2 text-base font-semibold">
+        <div className="relative mt-[12px] rounded-lg border p-[12px]" style={{ borderColor: editor.border }}>
+          <div className="flex items-center gap-[8px] text-[16px] leading-[24px] font-semibold">
             {pidName} <Badge number={1} />
           </div>
-          <div className="mt-2 grid grid-cols-5 gap-px overflow-hidden rounded border font-mono text-sm" style={{ borderColor: editor.border, background: editor.border }}>
+          <div className="mt-[8px] grid grid-cols-5 gap-px overflow-hidden rounded border font-mono text-[14px] leading-[20px]" style={{ borderColor: editor.border, background: editor.border }}>
             {[
               ['E', '+12.4'],
               ['P', '+0.62'],
@@ -640,18 +643,18 @@ function TelemetryGuide({ pidName }: { pidName: string }) {
               ['D', '−0.21'],
               ['Out', '+0.40'],
             ].map(([label, value]) => (
-              <div key={label} className="px-2 py-1.5" style={{ background: editor.background }}>
-                <div className="text-xs" style={{ color: editor.muted }}>
+              <div key={label} className="px-[8px] py-[6px]" style={{ background: editor.background }}>
+                <div className="text-[12px] leading-[16px]" style={{ color: editor.muted }}>
                   {label}
                 </div>
                 <div>{value}</div>
               </div>
             ))}
           </div>
-          <div className="mt-2 flex items-center gap-2 text-sm" style={{ color: editor.text }}>
+          <div className="mt-[8px] flex items-center gap-[8px] text-[14px] leading-[20px]" style={{ color: editor.text }}>
             ⌄ History <Badge number={2} />
           </div>
-          <svg viewBox="0 0 520 120" className="mt-1 h-[120px] w-full">
+          <svg viewBox="0 0 520 120" preserveAspectRatio="none" className="mt-[4px] h-[120px] w-full">
             <line x1={0} x2={520} y1={60} y2={60} stroke={editor.border} />
             <path d={wave(0, 0.9)} fill="none" stroke={cherry} strokeWidth={2.5} />
             <path d={wave(0.3, 0.6)} fill="none" stroke={sky} strokeWidth={2} />
@@ -660,7 +663,7 @@ function TelemetryGuide({ pidName }: { pidName: string }) {
         </div>
       </div>
 
-      <ol className="grid content-center gap-4">
+      <ol className="grid content-center gap-[16px]">
         <GuideNote number={1}>
           Your PID shows up here, under its name, once the car is running.
         </GuideNote>
@@ -678,7 +681,7 @@ function TelemetryGuide({ pidName }: { pidName: string }) {
 function Badge({ number }: { number: number }) {
   return (
     <span
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-[3px] border-[#1d1b2e] font-black"
+      className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full border-[3px] border-[#1d1b2e] font-black"
       style={{ background: sun, color: ink, fontSize: 15 }}
     >
       {number}
@@ -688,7 +691,7 @@ function Badge({ number }: { number: number }) {
 
 function GuideNote({ number, children }: { number: number; children: ReactNode }) {
   return (
-    <li className="flex items-start gap-3 text-xl font-bold leading-snug" style={{ color: ink }}>
+    <li className="flex items-start gap-[12px] text-[26px] font-bold leading-snug" style={{ color: ink }}>
       <Badge number={number} />
       <span>{children}</span>
     </li>

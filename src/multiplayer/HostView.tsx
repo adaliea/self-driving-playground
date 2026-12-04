@@ -351,14 +351,14 @@ export function HostView() {
       {/* Lobby */}
       {ui.phase === 'lobby' ? (
         <div className="absolute inset-0 flex items-center justify-center pr-[23rem]">
-          <div className={`w-[min(46rem,90vw)] p-8 text-center ${panel}`}>
-            <div className="text-2xl font-black">Join the race! 🏁</div>
-            <div className="mt-2 text-lg font-bold opacity-70">Open</div>
-            <div className="text-3xl font-black text-[#3d8bff]">{joinUrl || '…'}</div>
-            <div className="mt-2 text-lg font-bold opacity-70">or enter code</div>
-            <div className="text-7xl font-black tracking-[0.25em]">{session?.roomCode ?? '·····'}</div>
+          <div className={`w-[min(60rem,100%)] p-10 text-center ${panel}`}>
+            <div className="text-4xl font-black">Join the race! 🏁</div>
+            <div className="mt-3 text-2xl font-bold opacity-70">Open</div>
+            <div className="break-all text-4xl font-black text-[#3d8bff]">{joinUrl || '…'}</div>
+            <div className="mt-3 text-2xl font-bold opacity-70">or enter code</div>
+            <div className="text-9xl font-black tracking-[0.25em]">{session?.roomCode ?? '·····'}</div>
             <div className="mt-6 flex flex-wrap justify-center gap-2">
-              {ui.drivers.length === 0 ? <span className="font-bold opacity-60">Waiting for drivers…</span> : null}
+              {ui.drivers.length === 0 ? <span className="text-2xl font-bold opacity-60">Waiting for drivers…</span> : null}
               {ui.drivers.map((driver) => (
                 <DriverChip key={driver.playerId} driver={driver} />
               ))}
@@ -367,7 +367,7 @@ export function HostView() {
               type="button"
               disabled={readyCount === 0}
               onClick={() => void engineRef.current?.startRound()}
-              className="mt-6 rounded-2xl border-[3px] border-[#1d1b2e] bg-[#ffd23f] px-8 py-3 text-2xl font-black shadow-[4px_4px_0_#1d1b2e] active:translate-y-0.5 disabled:opacity-40"
+              className="mt-8 rounded-2xl border-[3px] border-[#1d1b2e] bg-[#ffd23f] px-10 py-4 text-3xl font-black shadow-[4px_4px_0_#1d1b2e] active:translate-y-0.5 disabled:opacity-40"
             >
               {readyCount === 0 ? 'Waiting for submitted drivers' : `Start race with ${readyCount} driver${readyCount === 1 ? '' : 's'}`}
             </button>

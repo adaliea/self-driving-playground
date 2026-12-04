@@ -280,7 +280,7 @@ function OffsetChart({ run, index, color }: { run: RunSample[]; index: number; c
     .join('');
   return (
     <div className="border-t-[3px] border-[#1d1b2e] px-4 py-2">
-      <div className="text-sm font-black opacity-60">distance from the lane center</div>
+      <div className="text-lg font-black opacity-60">distance from the lane center</div>
       <svg viewBox={`0 0 ${width} ${height}`} className="h-16 w-full" preserveAspectRatio="none">
         <rect x={x(run.findIndex((entry) => entry.s >= CURVE_START))} width={x(run.findIndex((entry) => entry.s >= CURVE_END)) - x(run.findIndex((entry) => entry.s >= CURVE_START))} y={0} height={height} fill={sun} opacity={0.25} />
         <line x1={0} x2={width} y1={height / 2} y2={height / 2} stroke={ink} strokeOpacity={0.3} strokeWidth={2} vectorEffect="non-scaling-stroke" />
