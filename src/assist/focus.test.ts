@@ -7,12 +7,13 @@ import {
   RESOLVED_DISPLAY_MS,
   TICK_MS,
   advanceFocus,
+  snoozeKey,
   type Focus,
   type TickContext,
 } from './focus';
 import type { ActiveSignal, AssistSignalId } from './types';
 
-const signal = (id: AssistSignalId, since: number, key = id): ActiveSignal => ({
+const signal = (id: AssistSignalId, since: number, key: string = id): ActiveSignal => ({
   id,
   key,
   since,
@@ -136,5 +137,44 @@ describe('advanceFocus', () => {
     const { focus } = advanceFocus(opened, context(5_000, [moved]));
     expect(focus?.signal.line).toBe(30);
     expect(focus?.signal.evidence).toBe('newer');
+  });
+
+  describe('the talk’s next step', () => {
+    const nudge = signal('next-step', 0, 'checkpoint-pid:distance-pid');
+    const glowAt = GLOW_AFTER_MS['next-step'];
+
+    it('glows after a few minutes but never opens by itself or asks Claude', () => {
+      const glow = advanceFocus(undefined, context(glowAt, [nudge]));
+      expect(glow.focus?.signal.id).toBe('next-step');
+      const { focus, requests } = run(glow.focus, glowAt + 1000, glowAt + 10 * 60_000, () => [nudge]);
+      expect(focus?.openedAt).toBeUndefined();
+      expect(requests).toBe(0);
+      const opened = run({ ...focus!, openedAt: glowAt + 1000, step: 1, lastStepAt: glowAt + 1000 }, glowAt + 2000, glowAt + 5 * 60_000, () => [nudge]);
+      expect(opened.requests).toBe(0);
+    });
+
+    it('gives way to a real problem unless the card is open', () => {
+      const crash = signal('crashing', 0);
+      const now = glowAt + 60_000;
+      const glowing: Focus = { signal: nudge, steps, step: 0, glowAt };
+      expect(advanceFocus(glowing, context(now, [crash, nudge])).focus?.signal.id).toBe('crashing');
+      const reading: Focus = { ...glowing, openedAt: glowAt + 1000 };
+      expect(advanceFocus(reading, context(now, [crash, nudge])).focus?.signal.id).toBe('next-step');
+    });
+
+    it('celebrates once the step is taken, and treats the next step as a new nudge', () => {
+      const reading: Focus = { signal: nudge, steps, step: 0, glowAt, openedAt: glowAt + 1000 };
+      const nextOne = signal('next-step', glowAt + 5000, 'checkpoint-race-ready:steering-pid');
+      const { focus } = run(reading, glowAt + 5000, glowAt + 8000, () => [nextOne]);
+      expect(focus?.signal.key).toBe('checkpoint-pid:distance-pid');
+      expect(focus?.resolvedAt).toBeDefined();
+    });
+
+    it('snoozes one step at one checkpoint, not every nudge', () => {
+      const snoozed = new Map([[snoozeKey(nudge), Infinity]]);
+      expect(advanceFocus(undefined, context(glowAt, [nudge], { snoozed })).focus).toBeUndefined();
+      const another = signal('next-step', 0, 'checkpoint-race-ready:steering-pid');
+      expect(advanceFocus(undefined, context(glowAt, [another], { snoozed })).focus?.signal.key).toBe('checkpoint-race-ready:steering-pid');
+    });
   });
 });

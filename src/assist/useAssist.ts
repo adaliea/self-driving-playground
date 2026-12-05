@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssistEngine } from './detectors';
 import { writtenHints } from './hints';
-import { SNOOZE_MS, TICK_MS, advanceFocus, type Focus } from './focus';
+import { NUDGE_SIGNALS, SNOOZE_MS, TICK_MS, advanceFocus, snoozeKey, type Focus } from './focus';
 import {
   ASSIST_SIGNAL_LABELS,
   type AiHint,
@@ -9,6 +9,7 @@ import {
   type AssistDiagnostic,
   type AssistObservation,
   type AssistSignalId,
+  type AssistTalk,
 } from './types';
 import type { EditorAssistView, HintCardModel } from './view';
 
@@ -25,7 +26,8 @@ export interface AssistBridge {
   /** Called with the problems this player is stuck on whenever the set changes. */
   reportStuck?: (signals: AssistSignalId[]) => void;
   rejection?: AssistObservation['rejection'];
-  checkpointId?: string;
+  /** Where the room's talk is up to. Undefined in the solo playground, which follows no talk. */
+  talk?: AssistTalk;
   /** Problems to leave alone for now, e.g. crashes while the talk is still showing why bang-bang crashes. */
   quietSignals?: readonly AssistSignalId[];
 }
@@ -82,7 +84,7 @@ export function useAssist({ bridge, engine, storageNamespace, code, compileError
         source: currentCode,
         seenHints: current.steps.slice(0, current.step + 1).map((step) => step.title),
         telemetry: engine.summary(),
-        checkpointId: currentBridge.checkpointId,
+        checkpointId: currentBridge.talk?.checkpointId,
       })
       .then(
         (hint) => {
@@ -117,6 +119,7 @@ export function useAssist({ bridge, engine, storageNamespace, code, compileError
         running: inputs.running,
         lastEditAt: lastEditRef.current,
         rejection: inputs.bridge?.rejection,
+        talk: inputs.bridge?.talk,
       });
       const current = focusRef.current;
       const result = advanceFocus(current, {
@@ -129,7 +132,7 @@ export function useAssist({ bridge, engine, storageNamespace, code, compileError
         lastActivityAt: lastActivityRef.current,
         visible: document.visibilityState === 'visible',
         aiAvailable: Boolean(inputs.bridge?.ai && inputs.bridge.requestAiHint),
-        hintsFor: (signal) => writtenHints(signal, inputs.code),
+        hintsFor: (signal) => writtenHints(signal, inputs.code, inputs.bridge?.talk),
       });
 
       const report = result.stuck.join(',');
@@ -169,7 +172,8 @@ export function useAssist({ bridge, engine, storageNamespace, code, compileError
 
   const close = useCallback(() => {
     const current = focusRef.current;
-    if (current) snoozedRef.current.set(current.signal.id, Date.now() + SNOOZE_MS);
+    // A nudge stays dismissed until the room moves to another step; a problem comes back after a while.
+    if (current) snoozedRef.current.set(snoozeKey(current.signal), NUDGE_SIGNALS.has(current.signal.id) ? Infinity : Date.now() + SNOOZE_MS);
     setFocus(undefined);
   }, []);
 

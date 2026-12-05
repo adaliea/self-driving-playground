@@ -1,4 +1,5 @@
 import { findAnchorLine, parseErrorLine } from './anchors';
+import { checkpointTitle, missingTalkStep } from './talk';
 import type { ActiveSignal, AssistObservation, AssistSample, AssistSeries, AssistSignalId } from './types';
 
 /** Thresholds for the simulation-based detectors. Times are simulation seconds. */
@@ -32,6 +33,8 @@ const PRIORITY: AssistSignalId[] = [
   'leaving-road',
   'lane-weave',
   'not-moving',
+  // Not a problem, just a step the room has taken: anything actually going wrong comes first.
+  'next-step',
 ];
 
 interface TimedSample extends AssistSample {
@@ -112,6 +115,7 @@ export class AssistEngine {
     const runtime = compile ? undefined : detectRuntimeError(observation);
     add(runtime);
     add(detectRejection(observation));
+    if (!compile) add(detectNextStep(observation));
     if (!compile) add(detectTypeError(observation));
 
     // A car whose code doesn't load or keeps throwing coasts, so the driving detectors would only repeat that.
@@ -179,6 +183,32 @@ function detectRuntimeError(observation: AssistObservation): Detection | undefin
     evidence: truncate(`Your code throws: ${message}`),
     facts: { error: message },
   };
+}
+
+const NEXT_STEP_TEXT = {
+  'distance-pid': { what: 'a PID for the motor', anchor: 'motor' },
+  'steering-pid': { what: 'a PID for steering', anchor: 'steering' },
+  'steering-feedforward': { what: 'steering feedforward', anchor: 'steering' },
+} as const;
+
+function detectNextStep(observation: AssistObservation): Detection | undefined {
+  const step = missingTalkStep(observation.code, observation.talk);
+  if (!step) return undefined;
+  const text = NEXT_STEP_TEXT[step];
+  const checkpoint = checkpointTitle(observation.talk);
+  return {
+    id: 'next-step',
+    // A new checkpoint or step starts a fresh wait, and "Not now" lasts until one of them changes.
+    key: `${observation.talk?.checkpointId}:${step}`,
+    line: (step === 'distance-pid' && motorDeclarationLine(observation.code)) || findAnchorLine(observation.code, text.anchor),
+    evidence: `The room has moved on to ${text.what}; your code doesn’t have it yet.`,
+    facts: { step, ...(checkpoint ? { checkpoint } : {}) },
+  };
+}
+
+/** Where bang-bang starts (`let motor = 0.5;`), which the hint says to delete. 0 when there's no such line. */
+function motorDeclarationLine(code: string): number {
+  return code.split('\n').findIndex((line) => /^\s*(?:let|var)\s+motor\b/.test(line)) + 1;
 }
 
 function detectRejection(observation: AssistObservation): Detection | undefined {

@@ -22,7 +22,12 @@ export type AssistSignalId =
   /** The car keeps hitting the road edge or drifts out of its lane and stays out. */
   | 'leaving-road'
   /** The room's test drive rejected the same problem twice in a row. */
-  | 'rejected';
+  | 'rejected'
+  /**
+   * The presenter has moved on to a step (a PID, a steering PID, feedforward) this player's code hasn't
+   * taken, though nothing is going wrong. A quiet nudge: it only glows, and never asks Claude.
+   */
+  | 'next-step';
 
 export const ASSIST_SIGNAL_IDS: readonly AssistSignalId[] = [
   'compile-error',
@@ -33,6 +38,7 @@ export const ASSIST_SIGNAL_IDS: readonly AssistSignalId[] = [
   'lane-weave',
   'leaving-road',
   'rejected',
+  'next-step',
 ];
 
 /** Short labels, used in the card header and the presenter's stuck board. */
@@ -45,6 +51,7 @@ export const ASSIST_SIGNAL_LABELS: Record<AssistSignalId, string> = {
   'lane-weave': 'Weaving in the lane',
   'leaving-road': 'Leaving the lane',
   rejected: 'Test drive rejected',
+  'next-step': 'The talk’s next step',
 };
 
 /** One simulation sample of the player's own car, taken a few times a second while the simulation runs. */
@@ -95,6 +102,8 @@ export interface AssistObservation {
   lastEditAt: number;
   /** The room's latest test-drive verdict, when it rejected the code. `streak` counts rejections in a row for `check`. */
   rejection?: { check: string; message: string; streak: number };
+  /** Where the room's talk is up to. Undefined in the solo playground. */
+  talk?: AssistTalk;
 }
 
 /** A small chart of the evidence, drawn as a sparkline in the card. */
@@ -155,8 +164,21 @@ export interface AiHintRequest {
   seenHints: string[];
   /** Short plain-text telemetry summary, at most a couple of KB. */
   telemetry: string;
-  /** Example id of the presenter's latest checkpoint, if any: where the talk is up to. */
+  /** Example id of the presenter's latest checkpoint, if any. The server fills this in from the room. */
   checkpointId?: string;
+  /** Toolbox helpers (snippet ids) the presenter still has locked. The server fills this in from the room. */
+  lockedHelpers?: string[];
+}
+
+/**
+ * Where a room's talk is up to, so hints point at the step the room is on and never at a locked helper.
+ * Undefined in the solo playground, which follows no talk.
+ */
+export interface AssistTalk {
+  /** Example id of the presenter's latest checkpoint; undefined near the start of the talk. */
+  checkpointId?: string;
+  /** Toolbox snippet ids the presenter still has locked. */
+  lockedHelpers: readonly string[];
 }
 
 /** Room-wide assistance settings the server sends each player. */
